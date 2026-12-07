@@ -69,14 +69,17 @@ fn main(io: Io, a: Allocator, fs: Fs) !void {
     while (c < @len(starts)) {
         const start = starts[c] + 4
         const end = if (c + 1 < @len(starts)) starts[c + 1] - 1 else @len(data)
+        // The name runs to the first newline, the text after it (Go's
+        // strings.Cut); a case with no text has neither.
         var nl = start
-        while (data[nl] != '\n') {
+        while (nl < end and data[nl] != '\n') {
             nl = nl + 1
         }
+        const text_start = if (nl < end) nl + 1 else end
         const name_buf = a.concat(data[start..nl], "")
         defer a.free(name_buf)
         const name = a.leak(name_buf)
-        const text_buf = a.concat(data[nl + 1..end], "")
+        const text_buf = a.concat(data[text_start..end], "")
         defer a.free(text_buf)
         const text = a.leak(text_buf)
         io.print("=== ", name)
