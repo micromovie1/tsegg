@@ -26,6 +26,7 @@ const tokens = @import("../scanner/tokens.egg")
 const scanner_util = @import("../scanner/utilities.egg")
 const statics = @import("../statics.egg")
 const spelling = @import("../core/spelling.egg")
+const builtin = @import("../go/builtin.egg")
 const strings = @import("../go/strings.egg")
 const parser_types = @import("types.egg")
 const utilities = @import("utilities.egg")
@@ -4977,87 +4978,373 @@ const Parser = struct {
     }
 
     fn parse_jsx_element_or_self_closing_element_or_fragment(inout p: Parser, in_expression_context: bool, top_invalid_node_position: i64, opening_tag: ast.NodeId, must_be_unary: bool) ast.NodeId {
-        _ = in_expression_context
-        _ = top_invalid_node_position
-        _ = opening_tag
-        _ = must_be_unary
-        @panic("not ported: parseJsxElementOrSelfClosingElementOrFragment")
+        const pos = p.node_pos()
+        const opening = p.parse_jsx_opening_or_self_closing_element_or_opening_fragment(in_expression_context)
+        var result = ast.NODE_ID_NONE
+        switch (p.factory.kind(opening)) {
+            k.KIND_JSX_OPENING_ELEMENT => {
+                var children = p.parse_jsx_children(opening)
+                var closing_element = ast.NODE_ID_NONE
+                const children_len = p.factory.node_list_len(children)
+                var last_child = ast.NODE_ID_NONE
+                if (children_len > 0) {
+                    last_child = p.factory.node_list_nodes(children)[children_len - 1]
+                }
+                if (last_child != ast.NODE_ID_NONE and p.factory.kind(last_child) == k.KIND_JSX_ELEMENT and
+                    !ast_util.tag_names_are_equivalent(p.factory, p.a, hand.tag_name(p.factory, p.a, p.factory.jsx_element(last_child).opening_element), hand.tag_name(p.factory, p.a, p.factory.jsx_element(last_child).closing_element)) and
+                    ast_util.tag_names_are_equivalent(p.factory, p.a, hand.tag_name(p.factory, p.a, opening), hand.tag_name(p.factory, p.a, p.factory.jsx_element(last_child).closing_element))) {
+                    // when an unclosed JsxOpeningElement incorrectly parses its parent's JsxClosingElement,
+                    // restructure (<div>(...<span>...</div>)) --> (<div>(...<span>...</>)</div>)
+                    // (no need to error; the parent will error)
+                    const last_children = hand.children(p.factory, p.a, last_child)
+                    const end = p.factory.node_list_loc(last_children).end()
+                    const missing_identifier = p.finish_node_with_end(p.new_identifier(""), end, end)
+                    const new_closing_element = p.finish_node_with_end(p.factory.new_jsx_closing_element(p.a, missing_identifier), end, end)
+                    const last_opening_element = p.factory.jsx_element(last_child).opening_element
+                    const new_last = p.finish_node_with_end(
+                        p.factory.new_jsx_element(p.a, last_opening_element, last_children, new_closing_element),
+                        p.factory.pos(last_opening_element),
+                        end,
+                    )
+                    // force reset parent pointers from discarded parse result
+                    if (last_opening_element != ast.NODE_ID_NONE) {
+                        p.factory.set_parent(last_opening_element, new_last)
+                    }
+                    if (last_children != ast.NODE_LIST_ID_NONE) {
+                        var i: i64 = 0
+                        while (i < p.factory.node_list_len(last_children)) {
+                            const c = p.factory.node_list_nodes(last_children)[i]
+                            p.factory.set_parent(c, new_last)
+                            i = i + 1
+                        }
+                    }
+                    p.factory.set_parent(new_closing_element, new_last)
+                    var nodes: Buf(ast.NodeId) = .empty
+                    defer p.a.free(nodes)
+                    var i: i64 = 0
+                    while (i < children_len - 1) {
+                        p.a.push(&nodes, p.factory.node_list_nodes(children)[i])
+                        i = i + 1
+                    }
+                    p.a.push(&nodes, new_last)
+                    children = p.new_node_list(core_text.new_text_range(p.factory.node_list_loc(children).pos(), p.factory.end(new_last)), nodes[0..])
+                    closing_element = p.factory.jsx_element(last_child).closing_element
+                } else {
+                    closing_element = p.parse_jsx_closing_element(opening, in_expression_context)
+                    if (!ast_util.tag_names_are_equivalent(p.factory, p.a, hand.tag_name(p.factory, p.a, opening), hand.tag_name(p.factory, p.a, closing_element))) {
+                        const opening_text = scanner_util.get_text_of_node_from_source_text(p.factory, p.a, p.source_text, hand.tag_name(p.factory, p.a, opening), false)
+                        defer p.a.free(opening_text)
+                        if (opening_tag != ast.NODE_ID_NONE and p.factory.is_jsx_opening_element(opening_tag) and ast_util.tag_names_are_equivalent(p.factory, p.a, hand.tag_name(p.factory, p.a, closing_element), hand.tag_name(p.factory, p.a, opening_tag))) {
+                            // opening incorrectly matched with its parent's closing -- put error on opening
+                            _ = p.parse_error_at_range(p.factory.loc(hand.tag_name(p.factory, p.a, opening)), m.JSX_ELEMENT_0_HAS_NO_CORRESPONDING_CLOSING_TAG, [_]str{ p.a.leak(opening_text) }[0..])
+                        } else {
+                            // other opening/closing mismatches -- put error on closing
+                            _ = p.parse_error_at_range(p.factory.loc(hand.tag_name(p.factory, p.a, closing_element)), m.EXPECTED_CORRESPONDING_JSX_CLOSING_TAG_FOR_0, [_]str{ p.a.leak(opening_text) }[0..])
+                        }
+                    }
+                }
+                result = p.finish_node(p.factory.new_jsx_element(p.a, opening, children, closing_element), pos)
+                p.factory.set_parent(closing_element, result) // force reset parent pointers from possibly discarded parse result
+            }
+            k.KIND_JSX_OPENING_FRAGMENT => {
+                const children = p.parse_jsx_children(opening)
+                const closing_fragment = p.parse_jsx_closing_fragment(in_expression_context)
+                result = p.finish_node(p.factory.new_jsx_fragment(p.a, opening, children, closing_fragment), pos)
+            }
+            k.KIND_JSX_SELF_CLOSING_ELEMENT => {
+                // Nothing else to do for self-closing elements
+                result = opening
+            }
+            else => {
+                @panic("Unhandled case in parseJsxElementOrSelfClosingElementOrFragment")
+            }
+        }
+        // If the user writes the invalid code '<div></div><div></div>' in an expression context (i.e. not wrapped in
+        // an enclosing tag), we'll naively try to parse   ^ this as a 'less than' operator and the remainder of the tag
+        // as garbage, which will cause the formatter to badly mangle the JSX. Perform a speculative parse of a JSX
+        // element if we see a < token so that we can wrap it in a synthetic binary expression so the formatter
+        // does less damage and we can report a better error.
+        // Since JSX elements are invalid < operands anyway, this lookahead parse will only occur in error scenarios
+        // of one sort or another.
+        // If we are in a unary context, we can't do this recovery; the binary expression we return here is not
+        // a valid UnaryExpression and will cause problems later.
+        if (!must_be_unary and in_expression_context and p.token == k.KIND_LESS_THAN_TOKEN) {
+            var top_bad_pos = top_invalid_node_position
+            if (top_bad_pos < 0) {
+                top_bad_pos = p.factory.pos(result)
+            }
+            const invalid_element = p.parse_jsx_element_or_self_closing_element_or_fragment(true, top_bad_pos, ast.NODE_ID_NONE, false)
+            const operator_token = p.factory.new_token(p.a, k.KIND_COMMA_TOKEN)
+            p.factory.set_loc(operator_token, p.factory.pos(invalid_element), p.factory.pos(invalid_element))
+            _ = p.parse_error_at(tokens.skip_trivia(p.source_text, top_bad_pos), p.factory.end(invalid_element), m.JSX_EXPRESSIONS_MUST_HAVE_ONE_PARENT_ELEMENT, NO_ARGS[0..])
+            result = p.finish_node(p.factory.new_binary_expression(p.a, ast.NODE_LIST_ID_NONE, result, ast.NODE_ID_NONE, operator_token, invalid_element), pos)
+        }
+        return result
     }
 
     fn parse_jsx_children(inout p: Parser, opening_tag: ast.NodeId) ast.NodeListId {
-        _ = opening_tag
-        @panic("not ported: parseJsxChildren")
+        const pos = p.node_pos()
+        const save_parsing_contexts = p.parsing_contexts
+        p.parsing_contexts = p.parsing_contexts | (@as(ParsingContexts, 1) << @as(ParsingContexts, PC_JSX_CHILDREN))
+        var list: Buf(ast.NodeId) = .empty
+        defer p.a.free(list)
+        while (true) {
+            const current_token = p.scanner.re_scan_jsx_token(p.a, true)
+            p.token = current_token
+            p.report_scan_errors()
+            const child = p.parse_jsx_child(opening_tag, current_token)
+            if (child == ast.NODE_ID_NONE) {
+                break
+            }
+            p.a.push(&list, child)
+            if (p.factory.is_jsx_opening_element(opening_tag) and p.factory.kind(child) == k.KIND_JSX_ELEMENT and
+                !ast_util.tag_names_are_equivalent(p.factory, p.a, hand.tag_name(p.factory, p.a, p.factory.jsx_element(child).opening_element), hand.tag_name(p.factory, p.a, p.factory.jsx_element(child).closing_element)) and
+                ast_util.tag_names_are_equivalent(p.factory, p.a, hand.tag_name(p.factory, p.a, opening_tag), hand.tag_name(p.factory, p.a, p.factory.jsx_element(child).closing_element))) {
+                // stop after parsing a mismatched child like <div>...(<span></div>) in order to reattach the </div> higher
+                break
+            }
+        }
+        p.parsing_contexts = save_parsing_contexts
+        return p.new_node_list(core_text.new_text_range(pos, p.node_pos()), list[0..])
     }
 
     fn parse_jsx_child(inout p: Parser, opening_tag: ast.NodeId, token: k.Kind) ast.NodeId {
-        _ = opening_tag
-        _ = token
-        @panic("not ported: parseJsxChild")
+        switch (token) {
+            k.KIND_END_OF_FILE => {
+                // If we hit EOF, issue the error at the tag that lacks the closing element
+                // rather than at the end of the file (which is useless)
+                if (p.factory.is_jsx_opening_fragment(opening_tag)) {
+                    _ = p.parse_error_at_range(p.factory.loc(opening_tag), m.JSX_FRAGMENT_HAS_NO_CORRESPONDING_CLOSING_TAG, NO_ARGS[0..])
+                } else {
+                    // We want the error span to cover only 'Foo.Bar' in < Foo.Bar >
+                    // or to cover only 'Foo' in < Foo >
+                    const tag = hand.tag_name(p.factory, p.a, opening_tag)
+                    const start = builtin.min(tokens.skip_trivia(p.source_text, p.factory.pos(tag)), p.factory.end(tag))
+                    const tag_text = scanner_util.get_text_of_node_from_source_text(p.factory, p.a, p.source_text, hand.tag_name(p.factory, p.a, opening_tag), false)
+                    defer p.a.free(tag_text)
+                    _ = p.parse_error_at(start, p.factory.end(tag), m.JSX_ELEMENT_0_HAS_NO_CORRESPONDING_CLOSING_TAG, [_]str{ p.a.leak(tag_text) }[0..])
+                }
+                return ast.NODE_ID_NONE
+            }
+            k.KIND_LESS_THAN_SLASH_TOKEN, k.KIND_CONFLICT_MARKER_TRIVIA => {
+                return ast.NODE_ID_NONE
+            }
+            k.KIND_JSX_TEXT, k.KIND_JSX_TEXT_ALL_WHITE_SPACES => {
+                return p.parse_jsx_text()
+            }
+            k.KIND_OPEN_BRACE_TOKEN => {
+                return p.parse_jsx_expression(false)
+            }
+            k.KIND_LESS_THAN_TOKEN => {
+                return p.parse_jsx_element_or_self_closing_element_or_fragment(false, -1, opening_tag, false)
+            }
+            else => {}
+        }
+        @panic("Unhandled case in parseJsxChild")
     }
 
     fn parse_jsx_text(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxText")
+        const pos = p.node_pos()
+        const result = p.factory.new_jsx_text(p.a, p.scanner.token_value(), p.token == k.KIND_JSX_TEXT_ALL_WHITE_SPACES)
+        _ = p.scan_jsx_text()
+        return p.finish_node(result, pos)
     }
 
     fn parse_jsx_expression(inout p: Parser, in_expression_context: bool) ast.NodeId {
-        _ = in_expression_context
-        @panic("not ported: parseJsxExpression")
+        const pos = p.node_pos()
+        if (!p.parse_expected(k.KIND_OPEN_BRACE_TOKEN)) {
+            return ast.NODE_ID_NONE
+        }
+        var dot_dot_dot_token = ast.NODE_ID_NONE
+        var expression = ast.NODE_ID_NONE
+        if (p.token != k.KIND_CLOSE_BRACE_TOKEN) {
+            if (!in_expression_context) {
+                dot_dot_dot_token = p.parse_optional_token(k.KIND_DOT_DOT_DOT_TOKEN)
+            }
+            // Only an AssignmentExpression is valid here per the JSX spec,
+            // but we can unambiguously parse a comma sequence and provide
+            // a better error message in grammar checking.
+            expression = p.parse_expression()
+        }
+        if (in_expression_context) {
+            _ = p.parse_expected(k.KIND_CLOSE_BRACE_TOKEN)
+        } else if (p.parse_expected_without_advancing(k.KIND_CLOSE_BRACE_TOKEN)) {
+            _ = p.scan_jsx_text()
+        }
+        return p.finish_node(p.factory.new_jsx_expression(p.a, dot_dot_dot_token, expression), pos)
     }
 
     fn scan_jsx_text(inout p: Parser) k.Kind {
-        @panic("not ported: scanJsxText")
+        p.token = p.scanner.scan_jsx_token(p.a)
+        p.report_scan_errors()
+        return p.token
     }
 
     fn scan_jsx_identifier(inout p: Parser) k.Kind {
-        @panic("not ported: scanJsxIdentifier")
+        p.token = p.scanner.scan_jsx_identifier(p.a)
+        p.report_scan_errors()
+        return p.token
     }
 
     fn scan_jsx_attribute_value(inout p: Parser) k.Kind {
-        @panic("not ported: scanJsxAttributeValue")
+        p.token = p.scanner.scan_jsx_attribute_value(p.a)
+        p.report_scan_errors()
+        return p.token
     }
 
     fn parse_jsx_closing_element(inout p: Parser, open: ast.NodeId, in_expression_context: bool) ast.NodeId {
-        _ = open
-        _ = in_expression_context
-        @panic("not ported: parseJsxClosingElement")
+        const pos = p.node_pos()
+        _ = p.parse_expected(k.KIND_LESS_THAN_SLASH_TOKEN)
+        const tag_name = p.parse_jsx_element_name()
+        if (p.parse_expected_with_diagnostic(k.KIND_GREATER_THAN_TOKEN, 0, false)) {
+            // manually advance the scanner in order to look for jsx text inside jsx
+            if (in_expression_context or !ast_util.tag_names_are_equivalent(p.factory, p.a, hand.tag_name(p.factory, p.a, open), tag_name)) {
+                _ = p.next_token()
+            } else {
+                _ = p.scan_jsx_text()
+            }
+        }
+        return p.finish_node(p.factory.new_jsx_closing_element(p.a, tag_name), pos)
     }
 
     fn parse_jsx_opening_or_self_closing_element_or_opening_fragment(inout p: Parser, in_expression_context: bool) ast.NodeId {
-        _ = in_expression_context
-        @panic("not ported: parseJsxOpeningOrSelfClosingElementOrOpeningFragment")
+        const pos = p.node_pos()
+        _ = p.parse_expected(k.KIND_LESS_THAN_TOKEN)
+        if (p.token == k.KIND_GREATER_THAN_TOKEN) {
+            // See below for explanation of scanJsxText
+            _ = p.scan_jsx_text()
+            return p.finish_node(p.factory.new_jsx_opening_fragment(p.a), pos)
+        }
+        const tag_name = p.parse_jsx_element_name()
+        var type_arguments = ast.NODE_LIST_ID_NONE
+        if (p.context_flags & nf.NODE_FLAGS_JAVA_SCRIPT_FILE == 0) {
+            type_arguments = p.parse_type_arguments()
+        }
+        const attributes = p.parse_jsx_attributes()
+        var result = ast.NODE_ID_NONE
+        if (p.token == k.KIND_GREATER_THAN_TOKEN) {
+            // Closing tag, so scan the immediately-following text with the JSX scanning instead
+            // of regular scanning to avoid treating illegal characters (e.g. '#') as immediate
+            // scanning errors
+            _ = p.scan_jsx_text()
+            result = p.factory.new_jsx_opening_element(p.a, tag_name, type_arguments, attributes)
+        } else {
+            _ = p.parse_expected(k.KIND_SLASH_TOKEN)
+            if (p.parse_expected_without_advancing(k.KIND_GREATER_THAN_TOKEN)) {
+                if (in_expression_context) {
+                    _ = p.next_token()
+                } else {
+                    _ = p.scan_jsx_text()
+                }
+            }
+            result = p.factory.new_jsx_self_closing_element(p.a, tag_name, type_arguments, attributes)
+        }
+        return p.finish_node(result, pos)
     }
 
     fn parse_jsx_element_name(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxElementName")
+        const pos = p.node_pos()
+        // JsxElement can have name in the form of
+        //      propertyAccessExpression
+        //      primaryExpression in the form of an identifier and "this" keyword
+        // We can't just simply use parseLeftHandSideExpressionOrHigher because then we will start consider class,function etc as a keyword
+        // We only want to consider "this" as a primaryExpression
+        const initial_expression = p.parse_jsx_tag_name()
+        if (p.factory.is_jsx_namespaced_name(initial_expression)) {
+            return initial_expression // `a:b.c` is invalid syntax, don't even look for the `.` if we parse `a:b`, and let `parseAttribute` report "unexpected :" instead.
+        }
+        var expression = initial_expression
+        while (p.parse_optional(k.KIND_DOT_TOKEN)) {
+            const name = p.parse_right_side_of_dot(true, false, false)
+            expression = p.finish_node(p.factory.new_property_access_expression(p.a, expression, ast.NODE_ID_NONE, name, nf.NODE_FLAGS_NONE), pos)
+        }
+        return expression
     }
 
     fn parse_jsx_tag_name(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxTagName")
+        const pos = p.node_pos()
+        _ = p.scan_jsx_identifier()
+        const is_this = p.token == k.KIND_THIS_KEYWORD
+        const tag_name = p.parse_identifier_name_error_on_unicode_escape_sequence()
+        if (p.parse_optional(k.KIND_COLON_TOKEN)) {
+            _ = p.scan_jsx_identifier()
+            const name = p.parse_identifier_name_error_on_unicode_escape_sequence()
+            return p.finish_node(p.factory.new_jsx_namespaced_name(p.a, tag_name, name), pos)
+        }
+        if (is_this) {
+            const result = p.factory.new_keyword_expression(p.a, k.KIND_THIS_KEYWORD)
+            return p.finish_node(result, pos)
+        }
+        return tag_name
     }
 
     fn parse_jsx_attributes(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxAttributes")
+        const pos = p.node_pos()
+        const properties = p.parse_list(PC_JSX_ATTRIBUTES, Parser.parse_jsx_attribute)
+        return p.finish_node(p.factory.new_jsx_attributes(p.a, properties), pos)
     }
 
     fn parse_jsx_attribute(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxAttribute")
+        if (p.token == k.KIND_OPEN_BRACE_TOKEN) {
+            return p.parse_jsx_spread_attribute()
+        }
+        const pos = p.node_pos()
+        const name = p.parse_jsx_attribute_name()
+        const initializer = p.parse_jsx_attribute_value()
+        return p.finish_node(p.factory.new_jsx_attribute(p.a, name, initializer), pos)
     }
 
     fn parse_jsx_spread_attribute(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxSpreadAttribute")
+        const pos = p.node_pos()
+        _ = p.parse_expected(k.KIND_OPEN_BRACE_TOKEN)
+        _ = p.parse_expected(k.KIND_DOT_DOT_DOT_TOKEN)
+        const expression = p.parse_expression()
+        _ = p.parse_expected(k.KIND_CLOSE_BRACE_TOKEN)
+        return p.finish_node(p.factory.new_jsx_spread_attribute(p.a, expression), pos)
     }
 
     fn parse_jsx_attribute_name(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxAttributeName")
+        const pos = p.node_pos()
+        _ = p.scan_jsx_identifier()
+        const attr_name = p.parse_identifier_name_error_on_unicode_escape_sequence()
+        if (p.parse_optional(k.KIND_COLON_TOKEN)) {
+            _ = p.scan_jsx_identifier()
+            const name = p.parse_identifier_name_error_on_unicode_escape_sequence()
+            return p.finish_node(p.factory.new_jsx_namespaced_name(p.a, attr_name, name), pos)
+        }
+        return attr_name
     }
 
     fn parse_jsx_attribute_value(inout p: Parser) ast.NodeId {
-        @panic("not ported: parseJsxAttributeValue")
+        if (p.token == k.KIND_EQUALS_TOKEN) {
+            if (p.scan_jsx_attribute_value() == k.KIND_STRING_LITERAL) {
+                return p.parse_literal_expression()
+            }
+            if (p.token == k.KIND_OPEN_BRACE_TOKEN) {
+                return p.parse_jsx_expression(true)
+            }
+            if (p.token == k.KIND_LESS_THAN_TOKEN) {
+                // An attribute value must be a single JsxAttributeValue, so don't allow the sibling-element
+                // recovery to wrap it in a synthetic binary expression.
+                return p.parse_jsx_element_or_self_closing_element_or_fragment(true, -1, ast.NODE_ID_NONE, true)
+            }
+            _ = p.parse_error_at_current_token(m.X_OR_JSX_ELEMENT_EXPECTED, NO_ARGS[0..])
+        }
+        return ast.NODE_ID_NONE
     }
 
     fn parse_jsx_closing_fragment(inout p: Parser, in_expression_context: bool) ast.NodeId {
-        _ = in_expression_context
-        @panic("not ported: parseJsxClosingFragment")
+        const pos = p.node_pos()
+        _ = p.parse_expected(k.KIND_LESS_THAN_SLASH_TOKEN)
+        if (p.parse_expected_with_diagnostic(k.KIND_GREATER_THAN_TOKEN, m.EXPECTED_CORRESPONDING_CLOSING_TAG_FOR_JSX_FRAGMENT, false)) {
+            // manually advance the scanner in order to look for jsx text inside jsx
+            if (in_expression_context) {
+                _ = p.next_token()
+            } else {
+                _ = p.scan_jsx_text()
+            }
+        }
+        return p.finish_node(p.factory.new_jsx_closing_fragment(p.a), pos)
     }
 
     fn parse_simple_unary_expression(inout p: Parser) ast.NodeId {

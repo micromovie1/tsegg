@@ -266,3 +266,27 @@ fn is_optional_chain(f: g.AstStore, node: g.NodeId) bool {
     }
     return false
 }
+
+fn tag_names_are_equivalent(f: g.AstStore, a: Allocator, lhs: g.NodeId, rhs: g.NodeId) bool {
+    if (f.kind(lhs) != f.kind(rhs)) {
+        return false
+    }
+    switch (f.kind(lhs)) {
+        k.KIND_IDENTIFIER => {
+            return hand.text(f, a, lhs) == hand.text(f, a, rhs)
+        }
+        k.KIND_THIS_KEYWORD => {
+            return true
+        }
+        k.KIND_JSX_NAMESPACED_NAME => {
+            return hand.text(f, a, f.jsx_namespaced_name(lhs).namespace) == hand.text(f, a, f.jsx_namespaced_name(rhs).namespace) and
+                hand.text(f, a, f.jsx_namespaced_name(lhs).name) == hand.text(f, a, f.jsx_namespaced_name(rhs).name)
+        }
+        k.KIND_PROPERTY_ACCESS_EXPRESSION => {
+            return hand.text(f, a, f.property_access_expression(lhs).name) == hand.text(f, a, f.property_access_expression(rhs).name) and
+                tag_names_are_equivalent(f, a, hand.expression(f, a, lhs), hand.expression(f, a, rhs))
+        }
+        else => {}
+    }
+    @panic("Unhandled case in TagNamesAreEquivalent")
+}

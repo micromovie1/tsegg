@@ -491,3 +491,103 @@ fn type_argument_list(f: g.AstStore, n: g.NodeId) g.NodeListId {
     }
     @panic("Unhandled case in Node.TypeArguments")
 }
+
+// n.TagName() (ast.go).
+fn tag_name(f: g.AstStore, a: Allocator, n: g.NodeId) g.NodeId {
+    switch (f.kind(n)) {
+        k.KIND_JSX_OPENING_ELEMENT => {
+            return f.jsx_opening_element(n).tag_name
+        }
+        k.KIND_JSX_CLOSING_ELEMENT => {
+            return f.jsx_closing_element(n).tag_name
+        }
+        k.KIND_JSX_SELF_CLOSING_ELEMENT => {
+            return f.jsx_self_closing_element(n).tag_name
+        }
+        k.KIND_JSDOC_UNKNOWN_TAG => {
+            return f.jsdoc_unknown_tag(n).tag_name
+        }
+        k.KIND_JSDOC_AUGMENTS_TAG => {
+            return f.jsdoc_augments_tag(n).tag_name
+        }
+        k.KIND_JSDOC_IMPLEMENTS_TAG => {
+            return f.jsdoc_implements_tag(n).tag_name
+        }
+        k.KIND_JSDOC_DEPRECATED_TAG => {
+            return f.jsdoc_deprecated_tag(n).tag_name
+        }
+        k.KIND_JSDOC_PUBLIC_TAG => {
+            return f.jsdoc_public_tag(n).tag_name
+        }
+        k.KIND_JSDOC_PRIVATE_TAG => {
+            return f.jsdoc_private_tag(n).tag_name
+        }
+        k.KIND_JSDOC_PROTECTED_TAG => {
+            return f.jsdoc_protected_tag(n).tag_name
+        }
+        k.KIND_JSDOC_READONLY_TAG => {
+            return f.jsdoc_readonly_tag(n).tag_name
+        }
+        k.KIND_JSDOC_OVERRIDE_TAG => {
+            return f.jsdoc_override_tag(n).tag_name
+        }
+        k.KIND_JSDOC_CALLBACK_TAG => {
+            return f.jsdoc_callback_tag(n).tag_name
+        }
+        k.KIND_JSDOC_OVERLOAD_TAG => {
+            return f.jsdoc_overload_tag(n).tag_name
+        }
+        k.KIND_JSDOC_PARAMETER_TAG, k.KIND_JSDOC_PROPERTY_TAG => {
+            return f.jsdoc_parameter_or_property_tag(n).tag_name
+        }
+        k.KIND_JSDOC_RETURN_TAG => {
+            return f.jsdoc_return_tag(n).tag_name
+        }
+        k.KIND_JSDOC_THIS_TAG => {
+            return f.jsdoc_this_tag(n).tag_name
+        }
+        k.KIND_JSDOC_TYPE_TAG => {
+            return f.jsdoc_type_tag(n).tag_name
+        }
+        k.KIND_JSDOC_TEMPLATE_TAG => {
+            return f.jsdoc_template_tag(n).tag_name
+        }
+        k.KIND_JSDOC_TYPEDEF_TAG => {
+            return f.jsdoc_typedef_tag(n).tag_name
+        }
+        k.KIND_JSDOC_SEE_TAG => {
+            return f.jsdoc_see_tag(n).tag_name
+        }
+        k.KIND_JSDOC_SATISFIES_TAG => {
+            return f.jsdoc_satisfies_tag(n).tag_name
+        }
+        k.KIND_JSDOC_THROWS_TAG => {
+            return f.jsdoc_throws_tag(n).tag_name
+        }
+        k.KIND_JSDOC_IMPORT_TAG => {
+            return f.jsdoc_import_tag(n).tag_name
+        }
+        else => {}
+    }
+    var b: Buf(u8) = .empty
+    a.append_str(&b, "Unhandled case in Node.TagName: ")
+    a.append_str(&b, f.kind(n).string(a))
+    @panic(b)
+}
+
+// n.Children() (ast.go).
+fn children(f: g.AstStore, a: Allocator, n: g.NodeId) g.NodeListId {
+    switch (f.kind(n)) {
+        k.KIND_JSX_ELEMENT => {
+            return f.jsx_element(n).children
+        }
+        k.KIND_JSX_FRAGMENT => {
+            return f.jsx_fragment(n).children
+        }
+        else => {}
+    }
+    var b: Buf(u8) = .empty
+    a.append_str(&b, "Unhandled case in Node.Children: ")
+    a.append_str(&b, f.kind(n).string(a))
+    @panic(b)
+}

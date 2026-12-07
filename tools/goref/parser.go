@@ -43,8 +43,13 @@ func main() {
 	for _, c := range strings.Split("\n"+string(data), "\n=== ")[1:] {
 		name, text, _ := strings.Cut(c, "\n")
 		fmt.Printf("=== %s\n", name)
-		opts := ast.SourceFileParseOptions{FileName: tspath.RootedFilePath("/" + strings.ReplaceAll(name, " ", "_") + ".ts")}
-		file := parser.ParseSourceFile(opts, text, core.ScriptKindTS)
+		// A case named "tsx ..." is a .tsx file, where JSX parses.
+		ext, scriptKind := ".ts", core.ScriptKindTS
+		if strings.HasPrefix(name, "tsx ") {
+			ext, scriptKind = ".tsx", core.ScriptKindTSX
+		}
+		opts := ast.SourceFileParseOptions{FileName: tspath.RootedFilePath("/" + strings.ReplaceAll(name, " ", "_") + ext)}
+		file := parser.ParseSourceFile(opts, text, scriptKind)
 		dump(file.AsNode(), 0)
 		for _, d := range file.Diagnostics() {
 			fmt.Printf("error %d [%d,%d) %s\n", d.Code(), d.Pos(), d.End(), d.Localize(locale.Default))

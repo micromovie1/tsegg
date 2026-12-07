@@ -164,3 +164,15 @@ class C2 { m() }
 function () {}
 type
 X = 1;
+=== tsx elements
+const a = <div className="x" id={y} {...rest} disabled>hello {name}!</div>;
+const b = <Foo.Bar<T> a:b="c" />;
+const c = <><span>one</span>{/* c */}<this.Comp x=<i /> /></>;
+const d = <ns:tag>{...kids}</ns:tag>;
+=== tsx element errors
+const a = <div><span></div>;
+const b = <a></b>;
+const c = <div></div><p />;
+const d = <x y= />;
+const e = <>text</ ;
+let f = <open>
