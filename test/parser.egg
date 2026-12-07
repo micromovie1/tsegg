@@ -54,12 +54,13 @@ fn main(io: Io, a: Allocator, fs: Fs) !void {
     defer a.free(data)
     var factory = ast.new_ast_store(a)
     var diags = diag.new_diagnostic_store(a)
-    // "=== name\ntext" cases, as Go's strings.Split(data, "=== ")[1:]
+    // "=== name\ntext" cases, each heading at the start of a line, as
+    // Go's strings.Split("\n"+data, "\n=== ")[1:]
     var starts: Buf(i64) = .empty
     defer a.free(starts)
     var i: i64 = 0
     while (i + 4 <= @len(data)) {
-        if (data[i..i + 4] == "=== ") {
+        if ((i == 0 or data[i - 1] == '\n') and data[i..i + 4] == "=== ") {
             a.push(&starts, i)
         }
         i = i + 1
@@ -67,7 +68,7 @@ fn main(io: Io, a: Allocator, fs: Fs) !void {
     var c: i64 = 0
     while (c < @len(starts)) {
         const start = starts[c] + 4
-        const end = if (c + 1 < @len(starts)) starts[c + 1] else @len(data)
+        const end = if (c + 1 < @len(starts)) starts[c + 1] - 1 else @len(data)
         var nl = start
         while (data[nl] != '\n') {
             nl = nl + 1

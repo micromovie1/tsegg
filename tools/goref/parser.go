@@ -40,7 +40,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	for _, c := range strings.Split(string(data), "=== ")[1:] {
+	for _, c := range strings.Split("\n"+string(data), "\n=== ")[1:] {
 		name, text, _ := strings.Cut(c, "\n")
 		fmt.Printf("=== %s\n", name)
 		opts := ast.SourceFileParseOptions{FileName: tspath.RootedFilePath("/" + strings.ReplaceAll(name, " ", "_") + ".ts")}
