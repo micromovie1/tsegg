@@ -1452,27 +1452,38 @@ KindSourceFile [0,160] 0
           KindJsxOpeningFragment [105,108] 0
           KindJsxText [108,112] 0
           KindJsxClosingFragment [112,114] 32768
-  KindVariableStatement [116,160] 0
-    KindVariableDeclarationList [116,160] 1
-      KindVariableDeclaration [120,160] 0
-        KindIdentifier [120,122] 0 |f|
-        KindJsxElement [124,160] 32768
-          KindJsxOpeningElement [124,131] 0
-            KindIdentifier [126,130] 0 |open|
-            KindJsxAttributes [130,130] 0
-          KindJsxText [131,142] 0
-          KindJsxSelfClosingElement [142,151] 32768
-            KindIdentifier [143,144] 0 |X|
-            KindJsxAttributes [144,151] 32768
-              KindJsxAttribute [144,151] 0
-                KindIdentifier [144,146] 0 |a|
-                KindJsxSelfClosingElement [147,151] 0
-                  KindIdentifier [148,149] 0 |I|
-                  KindJsxAttributes [149,149] 0
-          KindJsxSelfClosingElement [151,155] 32768
-            KindIdentifier [152,153] 0 |J|
-            KindJsxAttributes [153,153] 0
-          KindJsxText [155,160] 32768
+  KindVariableStatement [116,144] 0
+    KindVariableDeclarationList [116,143] 2
+      KindVariableDeclaration [122,143] 0
+        KindIdentifier [122,124] 0 |g|
+        KindBinaryExpression [126,143] 0
+          KindBinaryExpression [126,142] 0
+            KindBinaryExpression [126,140] 32768
+              KindJsxSelfClosingElement [126,136] 32768
+                KindIdentifier [128,129] 0 |X|
+                KindJsxAttributes [129,136] 32768
+                  KindJsxAttribute [129,136] 0
+                    KindIdentifier [129,131] 0 |a|
+                    KindJsxSelfClosingElement [132,136] 0
+                      KindIdentifier [133,134] 0 |I|
+                      KindJsxAttributes [134,134] 0
+              KindCommaToken [136,136] 0
+              KindJsxSelfClosingElement [136,140] 0
+                KindIdentifier [137,138] 0 |J|
+                KindJsxAttributes [138,138] 0
+            KindSlashToken [140,142] 0
+            KindIdentifier [142,142] 32768 ||
+          KindGreaterThanToken [142,143] 0
+          KindIdentifier [143,143] 32768 ||
+  KindVariableStatement [144,160] 0
+    KindVariableDeclarationList [144,160] 1
+      KindVariableDeclaration [148,160] 0
+        KindIdentifier [148,150] 0 |f|
+        KindJsxElement [152,160] 32768
+          KindJsxOpeningElement [152,159] 0
+            KindIdentifier [154,158] 0 |open|
+            KindJsxAttributes [158,158] 0
+          KindJsxText [159,160] 0
           KindJsxClosingElement [160,160] 32768
             KindIdentifier [160,160] 32768 ||
   KindEndOfFile [160,160] 0
@@ -1481,8 +1492,10 @@ error 17002 [44,45) Expected corresponding JSX closing tag for 'a'.
 error 2657 [58,74) JSX expressions must have one parent element.
 error 1145 [92,93) '{' or JSX element expected.
 error 17015 [115,116) Expected corresponding closing tag for JSX fragment.
-error 1003 [151,152) Identifier expected.
-error 1382 [157,158) Unexpected token. Did you mean `{'>'}` or `&gt;`?
-error 17008 [126,130) JSX element 'open' has no corresponding closing tag.
+error 1003 [136,137) Identifier expected.
+error 2657 [127,140) JSX expressions must have one parent element.
+error 1109 [142,143) Expression expected.
+error 1109 [143,144) Expression expected.
+error 17008 [154,158) JSX element 'open' has no corresponding closing tag.
 error 1005 [160,160) '</' expected.
-nodes=84 identifiers=23
+nodes=95 identifiers=26

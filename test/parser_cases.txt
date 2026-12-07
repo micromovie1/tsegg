@@ -175,5 +175,5 @@ const b = <a></b>;
 const c = <div></div><p />;
 const d = <x y= />;
 const e = <>text</ ;
-let f = <open>
 const g = <X a=<I/><J/> />;
+let f = <open>
