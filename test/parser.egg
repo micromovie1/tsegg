@@ -89,9 +89,11 @@ fn main(io: Io, a: Allocator, fs: Fs) !void {
         for (name) |ch| {
             a.push(&file_name, if (ch == ' ') '_' else ch)
         }
-        a.append_str(&file_name, ".ts")
+        // A case named "tsx ..." is a .tsx file, where JSX parses.
+        const is_tsx = @len(name) >= 4 and name[0..4] == "tsx "
+        a.append_str(&file_name, if (is_tsx) ".tsx" else ".ts")
         const opts = po.SourceFileParseOptions{ .file_name = @as(rooted_path.RootedFilePath, a.leak(file_name)), .path_key = "", .external_module_indicator_options = po.ExternalModuleIndicatorOptions{ .jsx = false, .force = false } }
-        const r = parser.parse_source_file(a, factory, diags, opts, text, sk.SCRIPT_KIND_TS)
+        const r = parser.parse_source_file(a, factory, diags, opts, text, if (is_tsx) sk.SCRIPT_KIND_TSX else sk.SCRIPT_KIND_TS)
         factory = r.factory
         diags = r.diags
         dump(io, a, factory, r.file, 0)
