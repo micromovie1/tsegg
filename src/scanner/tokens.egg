@@ -6,6 +6,8 @@ const ast = @import("../ast/kind_generated.egg")
 const core_lv = @import("../core/languagevariant.egg")
 const su = @import("../stringutil/util.egg")
 const id = @import("../stringutil/identifier.egg")
+const comment = @import("../ast/comment.egg")
+const strings = @import("../go/strings.egg")
 
 const TokenEntry = struct {
     text: str
@@ -503,4 +505,129 @@ fn get_viable_keyword_suggestions(a: Allocator) Buf(str) {
         }
     }
     return result
+}
+
+// GetLeadingCommentRanges, GetTrailingCommentRanges and iterateCommentRanges.
+// Go's iter.Seq is a function that calls yield_ with each comment range
+// until it returns false; Go's factory argument, which NewCommentRange does
+// not use, is left out.
+fn get_leading_comment_ranges(text: []u8, pos: i64, yield_: fn(comment.CommentRange) bool) void {
+    iterate_comment_ranges(text, pos, false, yield_)
+}
+
+fn get_trailing_comment_ranges(text: []u8, pos: i64, yield_: fn(comment.CommentRange) bool) void {
+    iterate_comment_ranges(text, pos, true, yield_)
+}
+
+// Returns an iterator over each comment range following the provided position.
+// Single-line comment ranges include the leading double-slash characters but not the ending
+// line break. Multi-line comment ranges include the leading slash-asterisk and trailing
+// asterisk-slash characters.
+fn iterate_comment_ranges(text: []u8, pos_: i64, trailing: bool, yield_: fn(comment.CommentRange) bool) void {
+    var pos = pos_
+    var pending_pos: i64 = 0
+    var pending_end: i64 = 0
+    var pending_kind = ast.KIND_UNKNOWN
+    var pending_has_trailing_new_line = false
+    var has_pending_comment_range = false
+    var collecting = trailing
+    if (pos == 0) {
+        collecting = true
+        if (is_shebang_trivia(text, pos)) {
+            pos = scan_shebang_trivia(text, pos)
+        }
+    }
+    // Go's `break scan`
+    var scan = true
+    while (scan and pos >= 0 and pos < @len(text)) {
+        const d = su.decode_rune(text[pos..])
+        const ch = d.r
+        switch (ch) {
+            '\r', '\n' => {
+                if (ch == '\r' and pos + 1 < @len(text) and text[pos + 1] == '\n') {
+                    pos = pos + 1
+                }
+                pos = pos + 1
+                if (trailing) {
+                    scan = false
+                    continue
+                }
+
+                collecting = true
+                if (has_pending_comment_range) {
+                    pending_has_trailing_new_line = true
+                }
+
+                continue
+            }
+            '\t', 0x0B, 0x0C, ' ' => {
+                pos = pos + 1
+                continue
+            }
+            '/' => {
+                var next_char: u8 = 0
+                if (pos + 1 < @len(text)) {
+                    next_char = text[pos + 1]
+                }
+                var has_trailing_new_line = false
+                if (next_char == '/' or next_char == '*') {
+                    var kind = ast.KIND_MULTI_LINE_COMMENT_TRIVIA
+                    if (next_char == '/') {
+                        kind = ast.KIND_SINGLE_LINE_COMMENT_TRIVIA
+                    }
+
+                    const start_pos = pos
+                    pos = pos + 2
+                    if (next_char == '/') {
+                        while (pos < @len(text)) {
+                            const c = su.decode_rune(text[pos..])
+                            if (su.is_line_break(c.r)) {
+                                has_trailing_new_line = true
+                                break
+                            }
+                            pos = pos + c.size
+                        }
+                    } else {
+                        const i = strings.index(text[pos..], "*/")
+                        if (i >= 0) {
+                            pos = pos + i + 2
+                        } else {
+                            pos = @len(text)
+                        }
+                    }
+
+                    if (collecting) {
+                        if (has_pending_comment_range) {
+                            if (!yield_(comment.new_comment_range(pending_kind, pending_pos, pending_end, pending_has_trailing_new_line))) {
+                                return
+                            }
+                        }
+
+                        pending_pos = start_pos
+                        pending_end = pos
+                        pending_kind = kind
+                        pending_has_trailing_new_line = has_trailing_new_line
+                        has_pending_comment_range = true
+                    }
+
+                    continue
+                }
+                scan = false
+            }
+            else => {
+                if (ch > @as(i32, MAX_ASCII_CHARACTER) and su.is_white_space_like(ch)) {
+                    if (has_pending_comment_range and su.is_line_break(ch)) {
+                        pending_has_trailing_new_line = true
+                    }
+                    pos = pos + d.size
+                    continue
+                }
+                scan = false
+            }
+        }
+    }
+
+    if (has_pending_comment_range) {
+        _ = yield_(comment.new_comment_range(pending_kind, pending_pos, pending_end, pending_has_trailing_new_line))
+    }
 }

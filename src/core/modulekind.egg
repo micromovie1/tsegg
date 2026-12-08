@@ -1,0 +1,28 @@
+// Port of ModuleKind from tsc/internal/core/options_generated.go and
+// ResolutionMode from compileroptions.go.
+const ModuleKind = distinct i32
+
+const MODULE_KIND_NONE: ModuleKind = 0
+const MODULE_KIND_COMMON_JS: ModuleKind = 1
+// Deprecated: Do not use outside of options parsing and validation.
+const MODULE_KIND_AMD: ModuleKind = 2
+// Deprecated: Do not use outside of options parsing and validation.
+const MODULE_KIND_UMD: ModuleKind = 3
+// Deprecated: Do not use outside of options parsing and validation.
+const MODULE_KIND_SYSTEM: ModuleKind = 4
+// NOTE: ES module kinds should be contiguous to more easily check whether a module kind is *any* ES module kind.
+// Non-ES module kinds should not come between ES2015 (the earliest ES module kind) and ESNext (the last ES
+// module kind).
+const MODULE_KIND_ES2015: ModuleKind = 5
+const MODULE_KIND_ES2020: ModuleKind = 6
+const MODULE_KIND_ES2022: ModuleKind = 7
+const MODULE_KIND_ES_NEXT: ModuleKind = 99
+// Node16+ is an amalgam of commonjs (albeit updated) and es2022+, and represents a distinct module system from es2020/esnext
+const MODULE_KIND_NODE16: ModuleKind = 100
+const MODULE_KIND_NODE18: ModuleKind = 101
+const MODULE_KIND_NODE20: ModuleKind = 102
+const MODULE_KIND_NODE_NEXT: ModuleKind = 199
+// Emit as written
+const MODULE_KIND_PRESERVE: ModuleKind = 200
+
+const ResolutionMode = ModuleKind // ModuleKindNone | ModuleKindCommonJS | ModuleKindESNext
