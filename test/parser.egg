@@ -49,6 +49,22 @@ fn dump(io: Io, a: Allocator, f: ast.AstStore, n: ast.NodeId, depth: i64) void {
     })
 }
 
+fn print_diagnostics(io: Io, a: Allocator, diags: diag.DiagnosticStore, what: str, span: diag.Span) void {
+    var j: i64 = 0
+    while (j < @as(i64, span.count)) {
+        const d = diags.ids[@as(i64, span.start) + j]
+        const message = diags.localize(a, d)
+        defer a.free(message)
+        io.print(what, diags.code(d), " [", diags.pos(d), ",", diags.end(d), ") ", message)
+        for (diags.related_information(d)) |rel| {
+            const rm = diags.localize(a, rel)
+            defer a.free(rm)
+            io.print("  related ", diags.code(rel), " [", diags.pos(rel), ",", diags.end(rel), ") ", rm)
+        }
+        j = j + 1
+    }
+}
+
 // `[pos,end)`
 fn append_range(a: Allocator, inout b: Buf(u8), pos: i64, end: i64) void {
     a.append_str(&b, "[")
@@ -178,11 +194,13 @@ fn main(io: Io, a: Allocator, fs: Fs) !void {
         for (name) |ch| {
             a.push(&file_name, if (ch == ' ') '_' else ch)
         }
-        // A case named "tsx ..." is a .tsx file, where JSX parses.
+        // A case named "tsx ..." is a .tsx file, where JSX parses, and one
+        // named "js ..." a .js file.
         const is_tsx = @len(name) >= 4 and name[0..4] == "tsx "
-        a.append_str(&file_name, if (is_tsx) ".tsx" else ".ts")
+        const is_js = @len(name) >= 3 and name[0..3] == "js "
+        a.append_str(&file_name, if (is_tsx) ".tsx" else if (is_js) ".js" else ".ts")
         const opts = po.SourceFileParseOptions{ .file_name = @as(rooted_path.RootedFilePath, a.leak(file_name)), .path_key = "", .external_module_indicator_options = po.ExternalModuleIndicatorOptions{ .jsx = false, .force = false } }
-        const r = parser.parse_source_file(a, factory, diags, opts, text, if (is_tsx) sk.SCRIPT_KIND_TSX else sk.SCRIPT_KIND_TS)
+        const r = parser.parse_source_file(a, factory, diags, opts, text, if (is_tsx) sk.SCRIPT_KIND_TSX else if (is_js) sk.SCRIPT_KIND_JS else sk.SCRIPT_KIND_TS)
         factory = r.factory
         diags = r.diags
         dump(io, a, factory, r.file, 0)
@@ -201,6 +219,7 @@ fn main(io: Io, a: Allocator, fs: Fs) !void {
             }
             j = j + 1
         }
+        print_diagnostics(io, a, diags, "jserror ", data_.js_diagnostics)
         print_file_fields(io, a, factory, r.file)
         io.print("nodes=", data_.node_count, " identifiers=", data_.identifier_count)
         c = c + 1

@@ -44,16 +44,25 @@ func main() {
 	for _, c := range strings.Split("\n"+string(data), "\n=== ")[1:] {
 		name, text, _ := strings.Cut(c, "\n")
 		fmt.Printf("=== %s\n", name)
-		// A case named "tsx ..." is a .tsx file, where JSX parses.
+		// A case named "tsx ..." is a .tsx file, where JSX parses, and one
+		// named "js ..." a .js file.
 		ext, scriptKind := ".ts", core.ScriptKindTS
 		if strings.HasPrefix(name, "tsx ") {
 			ext, scriptKind = ".tsx", core.ScriptKindTSX
+		} else if strings.HasPrefix(name, "js ") {
+			ext, scriptKind = ".js", core.ScriptKindJS
 		}
 		opts := ast.SourceFileParseOptions{FileName: tspath.RootedFilePath("/" + strings.ReplaceAll(name, " ", "_") + ext)}
 		file := parser.ParseSourceFile(opts, text, scriptKind)
 		dump(file.AsNode(), 0)
 		for _, d := range file.Diagnostics() {
 			fmt.Printf("error %d [%d,%d) %s\n", d.Code(), d.Pos(), d.End(), d.Localize(locale.Default))
+			for _, r := range d.RelatedInformation() {
+				fmt.Printf("  related %d [%d,%d) %s\n", r.Code(), r.Pos(), r.End(), r.Localize(locale.Default))
+			}
+		}
+		for _, d := range file.JSDiagnostics() {
+			fmt.Printf("jserror %d [%d,%d) %s\n", d.Code(), d.Pos(), d.End(), d.Localize(locale.Default))
 			for _, r := range d.RelatedInformation() {
 				fmt.Printf("  related %d [%d,%d) %s\n", r.Code(), r.Pos(), r.End(), r.Localize(locale.Default))
 			}

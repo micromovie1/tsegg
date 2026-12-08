@@ -1499,12 +1499,12 @@ error 17008 [154,158) JSX element 'open' has no corresponding closing tag.
 error 1005 [159,159) '</' expected.
 nodes=94 identifiers=26
 === pragmas
-KindSourceFile [0,544] 0
+KindSourceFile [0,543] 0
   KindExpressionStatement [0,526] 0
     KindIdentifier [0,525] 0 |x|
   KindExpressionStatement [526,543] 0
     KindIdentifier [526,542] 0 |y|
-  KindEndOfFile [543,544] 0
+  KindEndOfFile [543,543] 0
 error 1453 [220,223) `resolution-mode` should be either `require` or `import`.
 error 1084 [335,362) Invalid 'reference' directive syntax.
 directive 1 [504,523)
@@ -1530,3 +1530,202 @@ types "t3" [199,201) mode=0 preserve=false
 lib "es2015" [248,254) mode=0 preserve=false
 checkJs true [406,418)
 nodes=6 identifiers=2
+=== js typescript only syntax
+KindSourceFile [0,453] 65536
+  KindVariableStatement [0,18] 65536
+    KindVariableDeclarationList [0,17] 65537
+      KindVariableDeclaration [3,17] 65536
+        KindIdentifier [3,5] 65536 |a|
+        KindNumberKeyword [6,13] 65536
+        KindNumericLiteral [15,17] 65536 |1|
+  KindFunctionDeclaration [18,58] 65536
+    KindIdentifier [27,29] 65536 |f|
+    KindTypeParameter [30,31] 65536
+      KindIdentifier [30,31] 65536 |T|
+    KindParameter [33,38] 65536
+      KindIdentifier [33,34] 65536 |x|
+      KindQuestionToken [34,35] 65536
+      KindTypeReference [36,38] 65536
+        KindIdentifier [36,38] 65536 |T|
+    KindParameter [39,48] 65536
+      KindPublicKeyword [39,46] 65536
+      KindIdentifier [46,48] 65536 |y|
+    KindVoidKeyword [50,55] 65536
+    KindBlock [55,58] 65536
+  KindFunctionDeclaration [58,86] 8454144
+    KindDeclareKeyword [58,66] 8454144
+    KindIdentifier [75,77] 8454144 |g|
+    KindVoidKeyword [80,85] 8454144
+  KindInterfaceDeclaration [86,101] 65536
+    KindIdentifier [96,98] 65536 |I|
+  KindTypeAliasDeclaration [101,113] 65536
+    KindIdentifier [106,108] 65536 |T|
+    KindLiteralType [110,112] 65536
+      KindNumericLiteral [110,112] 65536 |1|
+  KindEnumDeclaration [113,126] 65536
+    KindIdentifier [118,120] 65536 |E|
+    KindEnumMember [122,124] 65536
+      KindIdentifier [122,124] 65536 |A|
+  KindModuleDeclaration [126,141] 65536
+    KindIdentifier [136,138] 65536 |N|
+    KindModuleBlock [138,141] 65536
+  KindImportDeclaration [141,169] 65536
+    KindImportClause [148,159] 65536
+      KindNamedImports [153,159] 65536
+        KindImportSpecifier [155,157] 65536
+          KindIdentifier [155,157] 65536 |X|
+    KindStringLiteral [164,168] 65536 |x|
+  KindImportDeclaration [169,197] 65536
+    KindImportClause [176,187] 65536
+      KindNamedImports [176,187] 65536
+        KindImportSpecifier [178,185] 65536
+          KindIdentifier [183,185] 65536 |Y|
+    KindStringLiteral [192,196] 65536 |y|
+  KindExportDeclaration [197,216] 65536
+    KindNamedExports [209,215] 73728
+      KindExportSpecifier [211,213] 73728
+        KindIdentifier [211,213] 73728 |Z|
+  KindExportDeclaration [216,235] 65536
+    KindNamedExports [223,234] 73728
+      KindExportSpecifier [225,232] 73728
+        KindIdentifier [230,232] 73728 |W|
+  KindImportEqualsDeclaration [235,260] 65536
+    KindIdentifier [242,244] 65536 |q|
+    KindExternalModuleReference [246,259] 65536
+      KindStringLiteral [255,258] 65536 |q|
+  KindExportAssignment [260,272] 65536
+    KindIdentifier [269,271] 73728 |q|
+  KindClassDeclaration [272,369] 65536
+    KindIdentifier [278,280] 65536 |C|
+    KindTypeParameter [281,282] 65536
+      KindIdentifier [281,282] 65536 |T|
+    KindHeritageClause [283,296] 65536
+      KindTypeReference [294,296] 65536
+        KindIdentifier [294,296] 65536 |I|
+    KindPropertyDeclaration [298,318] 65536
+      KindPrivateKeyword [298,306] 65536
+      KindIdentifier [306,308] 65536 |p|
+      KindQuestionToken [308,309] 65536
+      KindNumberKeyword [310,317] 65536
+    KindMethodDeclaration [318,338] 65536
+      KindAbstractKeyword [318,327] 65536
+      KindIdentifier [327,329] 65536 |m|
+      KindVoidKeyword [332,337] 65536
+    KindPropertyDeclaration [338,354] 65536
+      KindReadonlyKeyword [338,347] 65536
+      KindIdentifier [347,349] 65536 |r|
+      KindNumericLiteral [351,353] 65536 |1|
+    KindPropertyDeclaration [354,367] 65536
+      KindStaticKeyword [354,361] 65536
+      KindIdentifier [361,363] 65536 |s|
+      KindNumericLiteral [365,367] 65536 |2|
+  KindExpressionStatement [369,373] 65536
+    KindNonNullExpression [369,372] 65536
+      KindIdentifier [369,371] 65536 |x|
+  KindExpressionStatement [373,383] 65536
+    KindAsExpression [373,382] 65536
+      KindIdentifier [373,375] 65536 |y|
+      KindAnyKeyword [378,382] 65536
+  KindExpressionStatement [383,400] 65536
+    KindSatisfiesExpression [383,399] 65536
+      KindIdentifier [383,385] 65536 |z|
+      KindAnyKeyword [395,399] 65536
+  KindExpressionStatement [400,413] 65536
+    KindBinaryExpression [400,412] 65536
+      KindBinaryExpression [400,409] 65536
+        KindIdentifier [400,402] 65536 |h|
+        KindLessThanToken [402,403] 65536
+        KindIdentifier [403,409] 65536 |number|
+      KindGreaterThanToken [409,410] 65536
+      KindParenthesizedExpression [410,412] 65536
+        KindIdentifier [411,411] 98304 ||
+  KindExpressionStatement [413,430] 65536
+    KindBinaryExpression [413,429] 65536
+      KindBinaryExpression [413,426] 65536
+        KindNewExpression [413,419] 65536
+          KindIdentifier [417,419] 65536 |K|
+        KindLessThanToken [419,420] 65536
+        KindIdentifier [420,426] 65536 |string|
+      KindGreaterThanToken [426,427] 65536
+      KindParenthesizedExpression [427,429] 65536
+        KindIdentifier [428,428] 98304 ||
+  KindVariableStatement [430,453] 65536
+    KindVariableDeclarationList [430,453] 65538
+      KindVariableDeclaration [436,453] 65536
+        KindIdentifier [436,438] 65536 |v|
+        KindJsxElement [440,453] 98304
+          KindJsxOpeningElement [440,444] 98304
+            KindIdentifier [442,443] 65536 |T|
+            KindJsxAttributes [443,443] 65536
+          KindJsxText [444,453] 98304
+          KindJsxClosingElement [453,453] 98304
+            KindIdentifier [453,453] 98304 ||
+  KindEndOfFile [453,453] 65536
+error 1109 [411,412) Expression expected.
+error 1109 [428,429) Expression expected.
+error 1382 [449,450) Unexpected token. Did you mean `{'>'}` or `&gt;`?
+error 17008 [442,443) JSX element 'T' has no corresponding closing tag.
+error 1005 [453,453) '</' expected.
+jserror 8010 [7,13) Type annotations can only be used in TypeScript files.
+jserror 8009 [34,35) The '?' modifier can only be used in TypeScript files.
+jserror 8010 [37,38) Type annotations can only be used in TypeScript files.
+jserror 8012 [40,46) Parameter modifiers can only be used in TypeScript files.
+jserror 8010 [51,55) Type annotations can only be used in TypeScript files.
+jserror 8004 [30,31) Type parameter declarations can only be used in TypeScript files.
+jserror 8017 [59,86) Signature declarations can only be used in TypeScript files.
+jserror 8009 [59,66) The 'declare' modifier can only be used in TypeScript files.
+jserror 8006 [97,98) 'interface' declarations can only be used in TypeScript files.
+jserror 8008 [107,108) Type aliases can only be used in TypeScript files.
+jserror 8006 [119,120) 'enum' declarations can only be used in TypeScript files.
+jserror 8006 [137,138) 'namespace' declarations can only be used in TypeScript files.
+jserror 8006 [142,169) 'import type' declarations can only be used in TypeScript files.
+jserror 8006 [179,185) 'import...type' declarations can only be used in TypeScript files.
+jserror 8006 [198,216) 'export type' declarations can only be used in TypeScript files.
+jserror 8006 [226,232) 'export...type' declarations can only be used in TypeScript files.
+jserror 8002 [236,260) 'import ... =' can only be used in TypeScript files.
+jserror 8003 [261,272) 'export =' can only be used in TypeScript files.
+jserror 8005 [284,296) 'implements' clauses can only be used in TypeScript files.
+jserror 8009 [308,309) The '?' modifier can only be used in TypeScript files.
+jserror 8010 [311,317) Type annotations can only be used in TypeScript files.
+jserror 8009 [299,306) The 'private' modifier can only be used in TypeScript files.
+jserror 8017 [319,338) Signature declarations can only be used in TypeScript files.
+jserror 8009 [319,327) The 'abstract' modifier can only be used in TypeScript files.
+jserror 8009 [339,347) The 'readonly' modifier can only be used in TypeScript files.
+jserror 8004 [281,282) Type parameter declarations can only be used in TypeScript files.
+jserror 8013 [370,372) Non-null assertions can only be used in TypeScript files.
+jserror 8016 [379,382) Type assertion expressions can only be used in TypeScript files.
+jserror 8037 [396,399) Type satisfaction expressions can only be used in TypeScript files.
+nodes=134 identifiers=40
+=== js decorators
+KindSourceFile [0,105] 65536
+  KindClassDeclaration [0,28] 65536
+    KindDecorator [0,4] 65536
+      KindIdentifier [1,4] 69632 |dec|
+    KindExportKeyword [4,11] 65536
+    KindDecorator [11,17] 65536
+      KindIdentifier [13,17] 69632 |dec2|
+    KindIdentifier [23,25] 65536 |A|
+  KindClassDeclaration [28,59] 65536
+    KindExportKeyword [28,35] 65536
+    KindDecorator [35,40] 65536
+      KindIdentifier [37,40] 69632 |dec|
+    KindDefaultKeyword [40,48] 65536
+    KindIdentifier [54,56] 65536 |B|
+  KindFunctionDeclaration [59,80] 65536
+    KindDecorator [59,64] 65536
+      KindIdentifier [61,64] 69632 |dec|
+    KindIdentifier [73,75] 65536 |f|
+    KindBlock [77,80] 65536
+  KindClassDeclaration [80,104] 65536
+    KindIdentifier [86,88] 65536 |D|
+    KindMethodDeclaration [90,102] 65536
+      KindDecorator [90,95] 65536
+        KindIdentifier [92,95] 69632 |dec|
+      KindIdentifier [95,97] 65536 |m|
+      KindBlock [99,102] 65536
+  KindEndOfFile [104,105] 65536
+jserror 8038 [12,17) Decorators may not appear after 'export' or 'export default' if they also appear before 'export'.
+  related 1486 [0,4) Decorator used before 'export' here.
+jserror 1206 [36,40) Decorators are not valid here.
+jserror 1206 [60,64) Decorators are not valid here.
+nodes=27 identifiers=10

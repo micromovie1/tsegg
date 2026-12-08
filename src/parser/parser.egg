@@ -6880,26 +6880,240 @@ const Parser = struct {
     }
 
     fn js_error_at_range(inout p: Parser, loc: core_text.TextRange, message: msgs.Message, args: []str) void {
-        _ = loc
-        _ = message
-        _ = args
-        @panic("not ported: jsErrorAtRange")
+        const d = diag.new_diagnostic(&p.diags, p.a, ast.NODE_ID_NONE, core_text.new_text_range(tokens.skip_trivia(p.source_text, loc.pos()), loc.end()), message, args)
+        p.a.push(&p.js_diagnostics, d)
     }
 
     fn check_js_decorator_syntax(inout p: Parser, node: ast.NodeId) void {
-        _ = node
-        @panic("not ported: checkJSDecoratorSyntax")
+        const modifiers = p.factory.modifiers(node)
+        const n = p.factory.node_list_len(modifiers)
+        if (n == 0) {
+            return
+        }
+
+        if (ast_util.can_have_illegal_decorators(p.factory, node)) {
+            var i: i64 = 0
+            while (i < n) {
+                const modifier = p.factory.node_list_nodes(modifiers)[i]
+                if (p.factory.is_decorator(modifier)) {
+                    p.js_error_at_range(p.factory.loc(modifier), m.DECORATORS_ARE_NOT_VALID_HERE, NO_ARGS[0..])
+                    break
+                }
+                i = i + 1
+            }
+        } else if (ast_util.can_have_decorators(p.factory, node)) {
+            // core.FindIndex(modifiers, ast.IsDecorator)
+            var decorator_index: i64 = -1
+            var i: i64 = 0
+            while (i < n) {
+                if (p.factory.is_decorator(p.factory.node_list_nodes(modifiers)[i])) {
+                    decorator_index = i
+                    break
+                }
+                i = i + 1
+            }
+            if (decorator_index >= 0) {
+                if (p.factory.is_class_declaration(node)) {
+                    var export_index: i64 = -1
+                    i = 0
+                    while (i < n) {
+                        if (is_export_modifier(p.factory, p.factory.node_list_nodes(modifiers)[i])) {
+                            export_index = i
+                            break
+                        }
+                        i = i + 1
+                    }
+                    if (export_index >= 0) {
+                        var default_index: i64 = -1
+                        i = 0
+                        while (i < n) {
+                            if (p.factory.kind(p.factory.node_list_nodes(modifiers)[i]) == k.KIND_DEFAULT_KEYWORD) {
+                                default_index = i
+                                break
+                            }
+                            i = i + 1
+                        }
+                        if (decorator_index > export_index and default_index >= 0 and decorator_index < default_index) {
+                            // Decorator between `export` and `default`
+                            p.js_error_at_range(p.factory.loc(p.factory.node_list_nodes(modifiers)[decorator_index]), m.DECORATORS_ARE_NOT_VALID_HERE, NO_ARGS[0..])
+                        } else if (decorator_index < export_index) {
+                            // Find a trailing decorator after the export keyword
+                            var trailing_decorator_index: i64 = -1
+                            i = export_index
+                            while (i < n) {
+                                if (p.factory.is_decorator(p.factory.node_list_nodes(modifiers)[i])) {
+                                    trailing_decorator_index = i
+                                    break
+                                }
+                                i = i + 1
+                            }
+                            if (trailing_decorator_index >= 0) {
+                                const trailing = p.factory.loc(p.factory.node_list_nodes(modifiers)[trailing_decorator_index])
+                                const leading = p.factory.loc(p.factory.node_list_nodes(modifiers)[decorator_index])
+                                const d = diag.new_diagnostic(
+                                    &p.diags,
+                                    p.a,
+                                    ast.NODE_ID_NONE,
+                                    core_text.new_text_range(tokens.skip_trivia(p.source_text, trailing.pos()), trailing.end()),
+                                    m.DECORATORS_MAY_NOT_APPEAR_AFTER_EXPORT_OR_EXPORT_DEFAULT_IF_THEY_ALSO_APPEAR_BEFORE_EXPORT,
+                                    NO_ARGS[0..],
+                                )
+                                const related = diag.new_diagnostic(
+                                    &p.diags,
+                                    p.a,
+                                    ast.NODE_ID_NONE,
+                                    core_text.new_text_range(tokens.skip_trivia(p.source_text, leading.pos()), leading.end()),
+                                    m.DECORATOR_USED_BEFORE_EXPORT_HERE,
+                                    NO_ARGS[0..],
+                                )
+                                _ = p.diags.add_related_info(p.a, d, related)
+                                p.a.push(&p.js_diagnostics, d)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn check_js_syntax(inout p: Parser, node: ast.NodeId) ast.NodeId {
         if (p.factory.flags(node) & nf.NODE_FLAGS_JAVA_SCRIPT_FILE == 0 or p.factory.flags(node) & (nf.NODE_FLAGS_JSDOC | nf.NODE_FLAGS_REPARSED) != 0) {
             return node
         }
-        @panic("not ported: checkJSSyntax (JavaScript files)")
+        const kind = p.factory.kind(node)
+        switch (kind) {
+            // Go's first arm falls through to the second: both are one arm
+            // here, the first's check guarded by its kinds.
+            k.KIND_PARAMETER, k.KIND_PROPERTY_DECLARATION, k.KIND_METHOD_DECLARATION, k.KIND_METHOD_SIGNATURE, k.KIND_CONSTRUCTOR, k.KIND_GET_ACCESSOR, k.KIND_SET_ACCESSOR, k.KIND_FUNCTION_EXPRESSION, k.KIND_FUNCTION_DECLARATION, k.KIND_ARROW_FUNCTION, k.KIND_VARIABLE_DECLARATION, k.KIND_INDEX_SIGNATURE => {
+                if (kind == k.KIND_PARAMETER or kind == k.KIND_PROPERTY_DECLARATION or kind == k.KIND_METHOD_DECLARATION) {
+                    const token = hand.question_token(p.factory, node)
+                    if (token != ast.NODE_ID_NONE and p.factory.flags(token) & nf.NODE_FLAGS_REPARSED == 0 and ast_util.is_question_token(p.factory, token)) {
+                        p.js_error_at_range(p.factory.loc(token), m.THE_0_MODIFIER_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ "?" }[0..])
+                    }
+                }
+                const t = hand.type_(p.factory, node)
+                if (ast_util.is_function_like(p.factory, node) and hand.body(p.factory, node) == ast.NODE_ID_NONE) {
+                    p.js_error_at_range(p.factory.loc(node), m.SIGNATURE_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+                } else if (t != ast.NODE_ID_NONE and p.factory.flags(t) & nf.NODE_FLAGS_REPARSED == 0) {
+                    p.js_error_at_range(p.factory.loc(t), m.TYPE_ANNOTATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+                }
+            }
+            k.KIND_IMPORT_DECLARATION => {
+                const clause = hand.import_clause(p.factory, p.a, node)
+                if (clause != ast.NODE_ID_NONE and hand.is_type_only(p.factory, clause)) {
+                    p.js_error_at_range(p.factory.loc(node), m.X_0_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ "import type" }[0..])
+                }
+            }
+            k.KIND_EXPORT_DECLARATION => {
+                if (hand.is_type_only(p.factory, node)) {
+                    p.js_error_at_range(p.factory.loc(node), m.X_0_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ "export type" }[0..])
+                }
+            }
+            k.KIND_IMPORT_SPECIFIER => {
+                if (hand.is_type_only(p.factory, node)) {
+                    p.js_error_at_range(p.factory.loc(node), m.X_0_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ "import...type" }[0..])
+                }
+            }
+            k.KIND_EXPORT_SPECIFIER => {
+                if (hand.is_type_only(p.factory, node)) {
+                    p.js_error_at_range(p.factory.loc(node), m.X_0_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ "export...type" }[0..])
+                }
+            }
+            k.KIND_IMPORT_EQUALS_DECLARATION => {
+                p.js_error_at_range(p.factory.loc(node), m.X_IMPORT_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+            }
+            k.KIND_EXPORT_ASSIGNMENT => {
+                if (p.factory.export_assignment(node).is_export_equals) {
+                    p.js_error_at_range(p.factory.loc(node), m.X_EXPORT_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+                }
+            }
+            k.KIND_HERITAGE_CLAUSE => {
+                if (p.factory.heritage_clause(node).token == k.KIND_IMPLEMENTS_KEYWORD) {
+                    p.js_error_at_range(p.factory.loc(node), m.X_IMPLEMENTS_CLAUSES_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+                }
+            }
+            k.KIND_INTERFACE_DECLARATION => {
+                p.js_error_at_range(p.factory.loc(p.factory.name(node)), m.X_0_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ "interface" }[0..])
+            }
+            k.KIND_MODULE_DECLARATION => {
+                p.js_error_at_range(p.factory.loc(p.factory.name(node)), m.X_0_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ tokens.token_to_string(p.factory.module_declaration(node).keyword) }[0..])
+            }
+            k.KIND_TYPE_ALIAS_DECLARATION => {
+                p.js_error_at_range(p.factory.loc(p.factory.name(node)), m.TYPE_ALIASES_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+            }
+            k.KIND_ENUM_DECLARATION => {
+                p.js_error_at_range(p.factory.loc(p.factory.name(node)), m.X_0_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ "enum" }[0..])
+            }
+            k.KIND_NON_NULL_EXPRESSION => {
+                p.js_error_at_range(p.factory.loc(node), m.NON_NULL_ASSERTIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+            }
+            k.KIND_AS_EXPRESSION => {
+                p.js_error_at_range(p.factory.loc(hand.type_(p.factory, node)), m.TYPE_ASSERTION_EXPRESSIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+            }
+            k.KIND_SATISFIES_EXPRESSION => {
+                p.js_error_at_range(p.factory.loc(hand.type_(p.factory, node)), m.TYPE_SATISFACTION_EXPRESSIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+            }
+            else => {}
+        }
+        // Check decorator placement in JS files
+        p.check_js_decorator_syntax(node)
+        // Check absence of type parameters, type arguments and non-JavaScript modifiers
+        switch (kind) {
+            // Go's first arm falls through to the second, as above.
+            k.KIND_CLASS_DECLARATION, k.KIND_CLASS_EXPRESSION, k.KIND_METHOD_DECLARATION, k.KIND_CONSTRUCTOR, k.KIND_GET_ACCESSOR, k.KIND_SET_ACCESSOR, k.KIND_FUNCTION_EXPRESSION, k.KIND_FUNCTION_DECLARATION, k.KIND_ARROW_FUNCTION, k.KIND_VARIABLE_STATEMENT, k.KIND_PROPERTY_DECLARATION => {
+                if (kind != k.KIND_VARIABLE_STATEMENT and kind != k.KIND_PROPERTY_DECLARATION) {
+                    const list = hand.type_parameter_list(p.factory, node)
+                    if (list != ast.NODE_LIST_ID_NONE and some_not_reparsed(p.factory, list)) {
+                        p.js_error_at_range(p.factory.node_list_loc(list), m.TYPE_PARAMETER_DECLARATIONS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+                    }
+                }
+                const modifiers = p.factory.modifiers(node)
+                var i: i64 = 0
+                while (i < p.factory.node_list_len(modifiers)) {
+                    const modifier = p.factory.node_list_nodes(modifiers)[i]
+                    if (p.factory.flags(modifier) & nf.NODE_FLAGS_REPARSED == 0 and p.factory.kind(modifier) != k.KIND_DECORATOR and ast_util.modifier_to_flag(p.factory.kind(modifier)) & mf.MODIFIER_FLAGS_JAVA_SCRIPT == 0) {
+                        p.js_error_at_range(p.factory.loc(modifier), m.THE_0_MODIFIER_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, [_]str{ tokens.token_to_string(p.factory.kind(modifier)) }[0..])
+                    }
+                    i = i + 1
+                }
+            }
+            k.KIND_PARAMETER => {
+                // core.Some(node.ModifierNodes(), ast.IsModifier)
+                const modifiers = p.factory.modifiers(node)
+                var some = false
+                for (p.factory.node_list_nodes(modifiers)) |modifier| {
+                    if (ast_util.is_modifier(p.factory, modifier)) {
+                        some = true
+                        break
+                    }
+                }
+                if (some) {
+                    p.js_error_at_range(p.factory.node_list_loc(modifiers), m.PARAMETER_MODIFIERS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+                }
+            }
+            k.KIND_CALL_EXPRESSION, k.KIND_NEW_EXPRESSION, k.KIND_EXPRESSION_WITH_TYPE_ARGUMENTS, k.KIND_JSX_SELF_CLOSING_ELEMENT, k.KIND_JSX_OPENING_ELEMENT, k.KIND_TAGGED_TEMPLATE_EXPRESSION => {
+                const list = hand.type_argument_list(p.factory, node)
+                if (list != ast.NODE_LIST_ID_NONE and some_not_reparsed(p.factory, list)) {
+                    p.js_error_at_range(p.factory.node_list_loc(list), m.TYPE_ARGUMENTS_CAN_ONLY_BE_USED_IN_TYPESCRIPT_FILES, NO_ARGS[0..])
+                }
+            }
+            else => {}
+        }
+        return node
     }
 }
 
 // newParser: ported with the part that uses it.
+
+// core.Some(list.Nodes, func(n *ast.Node) bool { return n.Flags&ast.NodeFlagsReparsed == 0 })
+fn some_not_reparsed(f: ast.AstStore, list: ast.NodeListId) bool {
+    for (f.node_list_nodes(list)) |n| {
+        if (f.flags(n) & nf.NODE_FLAGS_REPARSED == 0) {
+            return true
+        }
+    }
+    return false
+}
 
 fn is_missing_node_list(p: Parser, list: ast.NodeListId) bool {
     if (list == ast.NODE_LIST_ID_NONE) {
