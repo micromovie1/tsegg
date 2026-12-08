@@ -1697,7 +1697,7 @@ jserror 8016 [379,382) Type assertion expressions can only be used in TypeScript
 jserror 8037 [396,399) Type satisfaction expressions can only be used in TypeScript files.
 nodes=134 identifiers=40
 === js decorators
-KindSourceFile [0,105] 65536
+KindSourceFile [0,104] 65536
   KindClassDeclaration [0,28] 65536
     KindDecorator [0,4] 65536
       KindIdentifier [1,4] 69632 |dec|
@@ -1723,9 +1723,56 @@ KindSourceFile [0,105] 65536
         KindIdentifier [92,95] 69632 |dec|
       KindIdentifier [95,97] 65536 |m|
       KindBlock [99,102] 65536
-  KindEndOfFile [104,105] 65536
+  KindEndOfFile [104,104] 65536
 jserror 8038 [12,17) Decorators may not appear after 'export' or 'export default' if they also appear before 'export'.
   related 1486 [0,4) Decorator used before 'export' here.
 jserror 1206 [36,40) Decorators are not valid here.
 jserror 1206 [60,64) Decorators are not valid here.
 nodes=27 identifiers=10
+=== top level await
+KindSourceFile [0,80] 0
+  KindVariableStatement [0,12] 0
+    KindVariableDeclarationList [0,11] 2
+      KindVariableDeclaration [5,11] 0
+        KindIdentifier [5,7] 0 |a|
+        KindNumericLiteral [9,11] 0 |1|
+  KindExpressionStatement [12,23] 8192
+    KindAwaitExpression [12,22] 8192
+      KindParenthesizedExpression [18,22] 8192
+        KindIdentifier [20,21] 8192 |x|
+  KindExpressionStatement [23,30] 0
+    KindCallExpression [23,29] 0
+      KindIdentifier [23,27] 0 |foo|
+  KindVariableStatement [30,45] 8192
+    KindVariableDeclarationList [30,44] 8193
+      KindVariableDeclaration [34,44] 8192
+        KindIdentifier [34,36] 8192 |y|
+        KindAwaitExpression [38,44] 8192
+          KindIdentifier [44,44] 40960 ||
+  KindExpressionStatement [45,60] 0
+    KindBinaryExpression [45,59] 0
+      KindAwaitExpression [45,53] 0
+        KindIdentifier [51,53] 0 |x|
+      KindPlusToken [53,57] 0
+      KindNumericLiteral [57,59] 0 |1|
+  KindExpressionStatement [60,69] 0
+    KindAwaitExpression [60,68] 0
+      KindIdentifier [66,68] 0 |y|
+  KindExportDeclaration [69,80] 0
+    KindNamedExports [76,79] 8192
+  KindEndOfFile [80,80] 0
+error 1109 [44,45) Expression expected.
+nodes=41 identifiers=11
+=== top level await in a script
+KindSourceFile [0,26] 0
+  KindExpressionStatement [0,10] 0
+    KindCallExpression [0,9] 0
+      KindIdentifier [0,5] 0 |await|
+      KindIdentifier [7,8] 0 |x|
+  KindVariableStatement [10,25] 0
+    KindVariableDeclarationList [10,24] 1
+      KindVariableDeclaration [14,24] 0
+        KindIdentifier [14,16] 0 |y|
+        KindIdentifier [18,24] 0 |await|
+  KindEndOfFile [25,26] 0
+nodes=11 identifiers=4

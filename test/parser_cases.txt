@@ -223,3 +223,15 @@ const v = <T>(u) => u;
 export @dec default class B {}
 @dec function f() {}
 class D { @dec m() {} }
+=== top level await
+const a = 1;
+await (x);
+foo();
+let y = await;
+await x
+  + 1;
+await y;
+export {};
+=== top level await in a script
+await (x);
+let y = await;
