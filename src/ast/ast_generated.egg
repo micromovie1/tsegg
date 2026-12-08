@@ -1325,6 +1325,10 @@ const AstStore = struct {
     text_lists: Buf(TextListHeader)
     text_items: Buf(str)
     text_count_: i64
+    comment_directives: Buf(hand.CommentDirective)
+    pragmas: Buf(hand.Pragma)
+    pragma_arguments: Buf(hand.PragmaArgument)
+    file_references: Buf(hand.FileReference)
     identifier_data: Buf(IdentifierData)
     private_identifier_data: Buf(PrivateIdentifierData)
     qualified_name_data: Buf(QualifiedNameData)
@@ -1517,6 +1521,10 @@ const AstStore = struct {
         a.free(self.list_items)
         a.free(self.text_lists)
         a.free(self.text_items)
+        a.free(self.comment_directives)
+        a.free(self.pragmas)
+        a.free(self.pragma_arguments)
+        a.free(self.file_references)
         a.free(self.identifier_data)
         a.free(self.private_identifier_data)
         a.free(self.qualified_name_data)
@@ -11181,6 +11189,10 @@ fn new_ast_store(a: Allocator) AstStore {
         .text_lists = .empty,
         .text_items = .empty,
         .text_count_ = 0,
+        .comment_directives = .empty,
+        .pragmas = .empty,
+        .pragma_arguments = .empty,
+        .file_references = .empty,
         .identifier_data = .empty,
         .private_identifier_data = .empty,
         .qualified_name_data = .empty,

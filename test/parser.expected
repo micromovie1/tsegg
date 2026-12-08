@@ -1393,7 +1393,7 @@ KindSourceFile [0,210] 0
   KindEndOfFile [210,210] 0
 nodes=86 identifiers=28
 === tsx element errors
-KindSourceFile [0,160] 0
+KindSourceFile [0,159] 0
   KindVariableStatement [0,28] 0
     KindVariableDeclarationList [0,27] 2
       KindVariableDeclaration [5,27] 0
@@ -1475,18 +1475,17 @@ KindSourceFile [0,160] 0
             KindIdentifier [142,142] 32768 ||
           KindGreaterThanToken [142,143] 0
           KindIdentifier [143,143] 32768 ||
-  KindVariableStatement [144,160] 0
-    KindVariableDeclarationList [144,160] 1
-      KindVariableDeclaration [148,160] 0
+  KindVariableStatement [144,159] 0
+    KindVariableDeclarationList [144,159] 1
+      KindVariableDeclaration [148,159] 0
         KindIdentifier [148,150] 0 |f|
-        KindJsxElement [152,160] 32768
+        KindJsxElement [152,159] 32768
           KindJsxOpeningElement [152,159] 0
             KindIdentifier [154,158] 0 |open|
             KindJsxAttributes [158,158] 0
-          KindJsxText [159,160] 0
-          KindJsxClosingElement [160,160] 32768
-            KindIdentifier [160,160] 32768 ||
-  KindEndOfFile [160,160] 0
+          KindJsxClosingElement [159,159] 32768
+            KindIdentifier [159,159] 32768 ||
+  KindEndOfFile [159,159] 0
 error 17008 [16,20) JSX element 'span' has no corresponding closing tag.
 error 17002 [44,45) Expected corresponding JSX closing tag for 'a'.
 error 2657 [58,74) JSX expressions must have one parent element.
@@ -1497,5 +1496,37 @@ error 2657 [127,140) JSX expressions must have one parent element.
 error 1109 [142,143) Expression expected.
 error 1109 [143,144) Expression expected.
 error 17008 [154,158) JSX element 'open' has no corresponding closing tag.
-error 1005 [160,160) '</' expected.
-nodes=95 identifiers=26
+error 1005 [159,159) '</' expected.
+nodes=94 identifiers=26
+=== pragmas
+KindSourceFile [0,544] 0
+  KindExpressionStatement [0,526] 0
+    KindIdentifier [0,525] 0 |x|
+  KindExpressionStatement [526,543] 0
+    KindIdentifier [526,542] 0 |y|
+  KindEndOfFile [543,544] 0
+error 1453 [220,223) `resolution-mode` should be either `require` or `import`.
+error 1084 [335,362) Invalid 'reference' directive syntax.
+directive 1 [504,523)
+directive 2 [527,540)
+pragma reference [20,49) path="a.ts" [41,45)
+pragma reference [50,121) preserve="true" [113,117) resolution-mode="import" [95,101) types="node" [72,76)
+pragma reference [122,176) resolution-mode="require" [165,172) types="t2" [144,146)
+pragma reference [177,227) resolution-mode="bad" [220,223) types="t3" [199,201)
+pragma reference [228,258) lib="es2015" [248,254)
+pragma reference [259,298) no-default-lib="true" [290,294)
+pragma reference [299,334) path="y" [329,330)
+pragma reference [335,362) foo="bar" [355,358)
+pragma ts-nocheck [391,405)
+pragma ts-check [406,418)
+pragma jsx [419,503) factory="h" [427,428)
+pragma jsxfrag [419,503) factory="Fragment" [441,449)
+pragma jsximportsource [419,503) factory="preact" [494,500)
+path "a.ts" [41,45) mode=0 preserve=false
+path "y" [329,330) mode=0 preserve=false
+types "node" [72,76) mode=99 preserve=true
+types "t2" [144,146) mode=1 preserve=false
+types "t3" [199,201) mode=0 preserve=false
+lib "es2015" [248,254) mode=0 preserve=false
+checkJs true [406,418)
+nodes=6 identifiers=2

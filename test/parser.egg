@@ -49,6 +49,95 @@ fn dump(io: Io, a: Allocator, f: ast.AstStore, n: ast.NodeId, depth: i64) void {
     })
 }
 
+// `[pos,end)`
+fn append_range(a: Allocator, inout b: Buf(u8), pos: i64, end: i64) void {
+    a.append_str(&b, "[")
+    a.append_int(&b, pos)
+    a.append_str(&b, ",")
+    a.append_int(&b, end)
+    a.append_str(&b, ")")
+}
+
+// Go's %q of text with nothing to escape.
+fn append_quoted(a: Allocator, inout b: Buf(u8), s: []u8) void {
+    a.append_str(&b, "\"")
+    a.append_str(&b, s)
+    a.append_str(&b, "\"")
+}
+
+fn print_refs(io: Io, a: Allocator, f: ast.AstStore, what: str, refs: hand.ItemSpan) void {
+    var i: i64 = 0
+    while (i < @as(i64, refs.count)) {
+        const r = f.file_references[@as(i64, refs.start) + i]
+        var b: Buf(u8) = .empty
+        defer a.free(b)
+        a.append_str(&b, what)
+        a.append_str(&b, " ")
+        append_quoted(a, &b, r.file_name)
+        a.append_str(&b, " ")
+        append_range(a, &b, r.loc.pos(), r.loc.end())
+        a.append_str(&b, " mode=")
+        a.append_int(&b, @as(i64, @as(i32, r.resolution_mode)))
+        a.append_str(&b, if (r.preserve) " preserve=true" else " preserve=false")
+        io.print(b[0..])
+        i = i + 1
+    }
+}
+
+// The SourceFile fields the parser sets from comments: comment directives,
+// pragmas (their arguments sorted by name, as Go's map is printed) and what
+// processPragmasIntoFields makes of them.
+fn print_file_fields(io: Io, a: Allocator, f: ast.AstStore, file: ast.NodeId) void {
+    const d = f.source_file(file)
+    var i: i64 = 0
+    while (i < @as(i64, d.comment_directives.count)) {
+        const cd = f.comment_directives[@as(i64, d.comment_directives.start) + i]
+        io.print("directive ", @as(i32, cd.kind), " [", cd.loc.pos(), ",", cd.loc.end(), ")")
+        i = i + 1
+    }
+    i = 0
+    while (i < @as(i64, d.pragmas.count)) {
+        const pr = f.pragmas[@as(i64, d.pragmas.start) + i]
+        var b: Buf(u8) = .empty
+        defer a.free(b)
+        a.append_str(&b, "pragma ")
+        a.append_str(&b, pr.name)
+        a.append_str(&b, " ")
+        append_range(a, &b, pr.comment_range.loc.pos(), pr.comment_range.loc.end())
+        var order: Buf(i64) = .empty
+        defer a.free(order)
+        var j: i64 = 0
+        while (j < @as(i64, pr.args.count)) {
+            a.push(&order, j)
+            var at = @len(order) - 1
+            while (at > 0 and f.pragma_arguments[@as(i64, pr.args.start) + order[at - 1]].name > f.pragma_arguments[@as(i64, pr.args.start) + order[at]].name) {
+                const t = order[at - 1]
+                order[at - 1] = order[at]
+                order[at] = t
+                at = at - 1
+            }
+            j = j + 1
+        }
+        for (order) |o| {
+            const arg = f.pragma_arguments[@as(i64, pr.args.start) + o]
+            a.append_str(&b, " ")
+            a.append_str(&b, arg.name)
+            a.append_str(&b, "=")
+            append_quoted(a, &b, arg.value)
+            a.append_str(&b, " ")
+            append_range(a, &b, arg.loc.pos(), arg.loc.end())
+        }
+        io.print(b[0..])
+        i = i + 1
+    }
+    print_refs(io, a, f, "path", d.referenced_files)
+    print_refs(io, a, f, "types", d.type_reference_directives)
+    print_refs(io, a, f, "lib", d.lib_reference_directives)
+    if (d.check_js_directive) |cj| {
+        io.print("checkJs ", if (cj.enabled) "true" else "false", " [", cj.range.loc.pos(), ",", cj.range.loc.end(), ")")
+    }
+}
+
 fn main(io: Io, a: Allocator, fs: Fs) !void {
     const data = try fs.read(a, "test/parser_cases.txt")
     defer a.free(data)
@@ -112,6 +201,7 @@ fn main(io: Io, a: Allocator, fs: Fs) !void {
             }
             j = j + 1
         }
+        print_file_fields(io, a, factory, r.file)
         io.print("nodes=", data_.node_count, " identifiers=", data_.identifier_count)
         c = c + 1
     }

@@ -338,13 +338,18 @@ out << "    list_items: Buf(NodeId)\n"
 out << "    text_lists: Buf(TextListHeader)\n"
 out << "    text_items: Buf(str)\n"
 out << "    text_count_: i64\n"
+# Go slices kept on a SourceFile, which SourceFileData holds as spans of
+# these (hand.ItemSpan).
+HAND_STORES = { "comment_directives" => "hand.CommentDirective", "pragmas" => "hand.Pragma",
+                "pragma_arguments" => "hand.PragmaArgument", "file_references" => "hand.FileReference" }
+HAND_STORES.each { |f, t| out << "    #{f}: Buf(#{t})\n" }
 stored.each do |n|
   t = n.hand_written ? "hand.#{n.data_type}" : n.data_type
   out << "    #{n.snake}_data: Buf(#{t})\n"
 end
 
 out << "\n    fn free(sink self: AstStore, a: Allocator) void {\n"
-%w[headers lists list_items text_lists text_items].each { |f| out << "        a.free(self.#{f})\n" }
+(%w[headers lists list_items text_lists text_items] + HAND_STORES.keys).each { |f| out << "        a.free(self.#{f})\n" }
 stored.each { |n| out << "        a.free(self.#{n.snake}_data)\n" }
 out << "    }\n"
 
@@ -705,7 +710,7 @@ out << <<~NEW
           .text_lists = .empty,
           .text_items = .empty,
           .text_count_ = 0,
-  #{stored.map { |n| "        .#{n.snake}_data = .empty,\n" }.join.rstrip}
+  #{HAND_STORES.keys.map { |f| "        .#{f} = .empty,\n" }.join}#{stored.map { |n| "        .#{n.snake}_data = .empty,\n" }.join.rstrip}
       }
       // Index 0 of headers, lists and text lists is nil.
       s.headers.append(a, NodeHeader{ .kind = kind_gen.KIND_UNKNOWN, .flags = nf.NODE_FLAGS_NONE, .pos = -1, .end = -1, .parent = NODE_ID_NONE, .data_idx = 0 })

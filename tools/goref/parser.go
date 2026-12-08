@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -56,6 +57,33 @@ func main() {
 			for _, r := range d.RelatedInformation() {
 				fmt.Printf("  related %d [%d,%d) %s\n", r.Code(), r.Pos(), r.End(), r.Localize(locale.Default))
 			}
+		}
+		for _, d := range file.CommentDirectives {
+			fmt.Printf("directive %d [%d,%d)\n", d.Kind, d.Loc.Pos(), d.Loc.End())
+		}
+		for _, pr := range file.Pragmas {
+			fmt.Printf("pragma %s [%d,%d)", pr.Name, pr.Pos(), pr.End())
+			names := make([]string, 0, len(pr.Args))
+			for name := range pr.Args {
+				names = append(names, name)
+			}
+			slices.Sort(names)
+			for _, name := range names {
+				arg := pr.Args[name]
+				fmt.Printf(" %s=%q [%d,%d)", name, arg.Value, arg.Pos(), arg.End())
+			}
+			fmt.Println()
+		}
+		printRefs := func(what string, refs []*ast.FileReference) {
+			for _, r := range refs {
+				fmt.Printf("%s %q [%d,%d) mode=%d preserve=%t\n", what, r.FileName, r.Pos(), r.End(), r.ResolutionMode, r.Preserve)
+			}
+		}
+		printRefs("path", file.ReferencedFiles)
+		printRefs("types", file.TypeReferenceDirectives)
+		printRefs("lib", file.LibReferenceDirectives)
+		if d := file.CheckJsDirective; d != nil {
+			fmt.Printf("checkJs %t [%d,%d)\n", d.Enabled, d.Range.Pos(), d.Range.End())
 		}
 		fmt.Printf("nodes=%d identifiers=%d\n", file.NodeCount, file.IdentifierCount)
 	}

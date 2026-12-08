@@ -177,3 +177,23 @@ const d = <x y= />;
 const e = <>text</ ;
 const g = <X a=<I/><J/> />;
 let f = <open>
+=== pragmas
+#!/usr/bin/env node
+/// <reference path="a.ts" />
+/// <reference types="node" resolution-mode="import" preserve="true" />
+/// <reference types='t2' resolution-mode="require" />
+/// <reference types="t3" resolution-mode="bad" />
+/// <reference lib="es2015" />
+/// <reference no-default-lib="true" />
+/// <reference path="x" path="y" />
+/// <reference foo="bar" />
+/// <amd-module name="m" />
+// @ts-nocheck
+// @ts-check
+/* @jsx h
+ * @jsxFrag Fragment mail@jsxruntime classic
+ * @jsxImportSource preact */
+// @ts-expect-error
+x;
+// @ts-ignore
+y;

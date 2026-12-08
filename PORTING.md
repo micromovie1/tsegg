@@ -133,6 +133,11 @@ a change, it landed in Egg first, before the code that needs it is ported.
   result is a `Buf(Buf(u8))`, passed on borrowed as `cs[0..]`, a
   `[]Buf(u8)`.
 - **Several results.** Go's `(string, bool)` is a `?T`: null is false.
+- **Iterators.** A Go `iter.Seq[T]` result is a `yield_: fn(T) bool`
+  parameter, called with each item until it returns false
+  (`scanner.GetLeadingCommentRanges` is
+  `tokens.get_leading_comment_ranges(text, pos, fn(c: CommentRange) bool { ... })`);
+  Go's `for x := range seq` is that call with the loop body as the closure.
 - **Package-level lists.** Egg's top-level constants hold no arrays, so a
   Go `var xs = []string{...}` is made at compile time:
   `const XS = comptime statics.strs(@comptimeAllocator(), [_]str{ ... }[0..])`
@@ -175,8 +180,16 @@ a change, it landed in Egg first, before the code that needs it is ported.
   ids of the lists `createMissingList` made.
 - Parts not ported yet are functions that panic with `not ported: <Go
   name>` at their place in Go's order; calls into packages not ported yet
-  (pragmas, external module references, the JSDoc cache) are marked
+  (external module references, the JSDoc cache) are marked
   `// not ported yet:` where Go makes them.
+- A node's data is read by copy, so it holds no buffers. The Go slices a
+  `SourceFile` keeps (`CommentDirectives`, `Pragmas`, `ReferencedFiles`,
+  `TypeReferenceDirectives`, `LibReferenceDirectives`) are `ItemSpan`s of
+  stores of the `AstStore` (`comment_directives`, `pragmas`,
+  `file_references`), as its diagnostics are spans of the
+  `DiagnosticStore`. A `Pragma`'s `Args`, a map Go only looks names up in,
+  is a span of `pragma_arguments` with one argument per name, read with
+  `hand.pragma_arg`.
 - Message arguments are `[_]str{ ... }[0..]`, and no arguments are
   `NO_ARGS[0..]`.
 

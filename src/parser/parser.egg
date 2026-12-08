@@ -27,6 +27,8 @@ const scanner_util = @import("../scanner/utilities.egg")
 const statics = @import("../statics.egg")
 const spelling = @import("../core/spelling.egg")
 const builtin = @import("../go/builtin.egg")
+const modulekind = @import("../core/modulekind.egg")
+const su = @import("../stringutil/util.egg")
 const strings = @import("../go/strings.egg")
 const parser_types = @import("types.egg")
 const utilities = @import("utilities.egg")
@@ -534,8 +536,15 @@ const Parser = struct {
     }
 
     fn finish_source_file(inout p: Parser, result: ast.NodeId, is_declaration_file: bool) void {
-        // not ported yet: CommentDirectives, getCommentPragmas and
-        // processPragmasIntoFields (pragmas)
+        const fi = p.factory.data_idx(result)
+        const directives_start = @len(p.factory.comment_directives)
+        for (p.scanner.comment_directives) |d| {
+            p.a.push(&p.factory.comment_directives, d)
+        }
+        p.factory.source_file_data[fi].comment_directives = hand.ItemSpan{ .start = @as(u32, directives_start), .count = @as(u32, @len(p.factory.comment_directives) - directives_start) }
+        const pragmas = get_comment_pragmas(&p.factory, p.a, p.source_text)
+        p.factory.source_file_data[fi].pragmas = pragmas
+        p.process_pragmas_into_fields(result)
         const diagnostics_span = attach_file_to_diagnostics(&p.diags, p.a, p.diagnostics[0..], result)
         hand.set_source_file_diagnostics(&p.factory, result, diagnostics_span)
         const jsdoc_span = attach_file_to_diagnostics(&p.diags, p.a, p.jsdoc_diagnostics[0..], result)
@@ -6774,15 +6783,100 @@ const Parser = struct {
     }
 
     fn process_pragmas_into_fields(inout p: Parser, context: ast.NodeId) void {
-        _ = context
-        @panic("not ported: processPragmasIntoFields")
+        const i = p.factory.data_idx(context)
+        p.factory.source_file_data[i].check_js_directive = null
+        // Go appends to each list in turn; here each is collected and then
+        // pushed onto the store's file_references in one piece.
+        var referenced_files: Buf(hand.FileReference) = .empty
+        defer p.a.free(referenced_files)
+        var type_reference_directives: Buf(hand.FileReference) = .empty
+        defer p.a.free(type_reference_directives)
+        var lib_reference_directives: Buf(hand.FileReference) = .empty
+        defer p.a.free(lib_reference_directives)
+        // context.AmdDependencies = nil
+        const pragmas = p.factory.source_file_data[i].pragmas
+        var j: i64 = 0
+        while (j < @as(i64, pragmas.count)) {
+            const pragma = p.factory.pragmas[@as(i64, pragmas.start) + j]
+            j = j + 1
+            if (pragma.name == "reference") {
+                const types = hand.pragma_arg(p.factory, pragma, "types")
+                const lib = hand.pragma_arg(p.factory, pragma, "lib")
+                const path = hand.pragma_arg(p.factory, pragma, "path")
+                const resolution_mode = hand.pragma_arg(p.factory, pragma, "resolution-mode")
+                const preserve = hand.pragma_arg(p.factory, pragma, "preserve")
+                const no_default_lib = hand.pragma_arg(p.factory, pragma, "no-default-lib")
+                var preserve_true = false
+                if (preserve) |v| {
+                    preserve_true = v.value == "true"
+                }
+                var no_default_lib_true = false
+                if (no_default_lib) |v| {
+                    no_default_lib_true = v.value == "true"
+                }
+                if (no_default_lib_true) {
+                    // Ignored.
+                } else if (types) |t| {
+                    var parsed = modulekind.MODULE_KIND_NONE
+                    if (resolution_mode) |r| {
+                        parsed = p.parse_resolution_mode(r.value, r.loc.pos(), r.loc.end())
+                    }
+                    p.a.push(&type_reference_directives, hand.FileReference{
+                        .loc = t.loc,
+                        .file_name = t.value,
+                        .resolution_mode = parsed,
+                        .preserve = preserve_true,
+                    })
+                } else if (lib) |l| {
+                    p.a.push(&lib_reference_directives, hand.FileReference{
+                        .loc = l.loc,
+                        .file_name = l.value,
+                        .resolution_mode = modulekind.MODULE_KIND_NONE,
+                        .preserve = preserve_true,
+                    })
+                } else if (path) |pa| {
+                    p.a.push(&referenced_files, hand.FileReference{
+                        .loc = pa.loc,
+                        .file_name = pa.value,
+                        .resolution_mode = modulekind.MODULE_KIND_NONE,
+                        .preserve = preserve_true,
+                    })
+                } else {
+                    _ = p.parse_error_at_range(pragma.comment_range.loc, m.INVALID_REFERENCE_DIRECTIVE_SYNTAX, NO_ARGS[0..])
+                }
+            } else if (pragma.name == "ts-check" or pragma.name == "ts-nocheck") {
+                // _last_ of either nocheck or check in a file is the "winner"
+                var replace = true
+                if (p.factory.source_file_data[i].check_js_directive) |d| {
+                    replace = pragma.comment_range.loc.pos() > d.range.loc.pos()
+                }
+                if (replace) {
+                    p.factory.source_file_data[i].check_js_directive = hand.CheckJsDirective{
+                        .enabled = pragma.name == "ts-check",
+                        .range = pragma.comment_range,
+                    }
+                }
+            } else if (pragma.name == "jsx" or pragma.name == "jsxfrag" or pragma.name == "jsximportsource" or pragma.name == "jsxruntime") {
+                // Nothing to do here
+            } else {
+                const msg = p.a.concat("Unhandled pragma kind: ", pragma.name)
+                @panic(msg)
+            }
+        }
+        p.factory.source_file_data[i].referenced_files = push_file_references(&p.factory, p.a, referenced_files[0..])
+        p.factory.source_file_data[i].type_reference_directives = push_file_references(&p.factory, p.a, type_reference_directives[0..])
+        p.factory.source_file_data[i].lib_reference_directives = push_file_references(&p.factory, p.a, lib_reference_directives[0..])
     }
 
-    fn parse_resolution_mode(inout p: Parser, mode: str, pos: i64, end: i64) i32 {
-        _ = mode
-        _ = pos
-        _ = end
-        @panic("not ported: parseResolutionMode")
+    fn parse_resolution_mode(inout p: Parser, mode: str, pos: i64, end: i64) modulekind.ResolutionMode {
+        if (mode == "import") {
+            return modulekind.MODULE_KIND_ES_NEXT
+        }
+        if (mode == "require") {
+            return modulekind.MODULE_KIND_COMMON_JS
+        }
+        _ = p.parse_error_at(pos, end, m.X_RESOLUTION_MODE_SHOULD_BE_EITHER_REQUIRE_OR_IMPORT, NO_ARGS[0..])
+        return modulekind.MODULE_KIND_NONE
     }
 
     fn js_error_at_range(inout p: Parser, loc: core_text.TextRange, message: msgs.Message, args: []str) void {
@@ -7008,50 +7102,229 @@ fn attach_file_to_diagnostics(inout s: diag.DiagnosticStore, a: Allocator, diagn
     return s.new_ids(a, diagnostics)
 }
 
-// getCommentPragmas: ported with the part that uses it.
-
-// extractPragmas: ported with the part that uses it.
-
-fn match(text: str, pos: i64, s: str) bool {
-    _ = text
-    _ = pos
-    _ = s
-    @panic("not ported: match")
+// Go returns the pragmas: here they are pushed onto f.pragmas, and the
+// result is their span.
+fn get_comment_pragmas(inout f: ast.AstStore, a: Allocator, source_text: str) hand.ItemSpan {
+    var ranges: Buf(comment.CommentRange) = .empty
+    defer a.free(ranges)
+    tokens.get_leading_comment_ranges(source_text, 0, fn(c: comment.CommentRange) bool {
+        a.push(&ranges, c)
+        return true
+    })
+    const start = @len(f.pragmas)
+    for (ranges) |comment_range| {
+        const comment_ = source_text[comment_range.loc.pos()..comment_range.loc.end()]
+        extract_pragmas(&f, a, comment_range, comment_)
+    }
+    return hand.ItemSpan{ .start = @as(u32, start), .count = @as(u32, @len(f.pragmas) - start) }
 }
 
-fn skip_blanks(text: str, pos: i64) i64 {
-    _ = text
-    _ = pos
-    @panic("not ported: skipBlanks")
+// Go returns the pragmas; here they are pushed onto f.pragmas, and their
+// arguments onto f.pragma_arguments. A name Go makes with ToLower is kept
+// with a.leak.
+fn extract_pragmas(inout f: ast.AstStore, a: Allocator, comment_range: comment.CommentRange, text_: str) void {
+    var text = text_
+    if (comment_range.kind == k.KIND_SINGLE_LINE_COMMENT_TRIVIA) {
+        var pos: i64 = 2
+        const triple_slash = match(text, pos, "/")
+        if (triple_slash) {
+            pos = pos + 1
+        }
+        pos = skip_blanks(text, pos)
+        if (triple_slash and match(text, pos, "<")) {
+            const tag_name = extract_name(a, text, pos + 1)
+            defer a.free(tag_name)
+            if (tag_name != "reference") {
+                return
+            }
+            pos = pos + 10
+            const args_start = @len(f.pragma_arguments)
+            while (true) {
+                pos = skip_blanks(text, pos)
+                if (match(text, pos, "/>")) {
+                    break
+                }
+                const arg_name_buf = extract_name(a, text, pos)
+                defer a.free(arg_name_buf)
+                if (@len(arg_name_buf) == 0) {
+                    break
+                }
+                pos = skip_blanks(text, pos + @len(arg_name_buf))
+                if (!match(text, pos, "=")) {
+                    break
+                }
+                pos = skip_blanks(text, pos + 1)
+                const value = extract_quoted_string(text, pos) orelse break
+                const arg = hand.PragmaArgument{
+                    .loc = core_text.new_text_range(comment_range.loc.pos() + pos + 1, comment_range.loc.pos() + pos + 1 + @len(value)),
+                    .name = a.leak(arg_name_buf),
+                    .value = value,
+                }
+                // args[argName] = ...: a name seen before is replaced in place.
+                var found = false
+                var i = args_start
+                while (i < @len(f.pragma_arguments)) {
+                    if (f.pragma_arguments[i].name == arg.name) {
+                        f.pragma_arguments[i] = arg
+                        found = true
+                        break
+                    }
+                    i = i + 1
+                }
+                if (!found) {
+                    a.push(&f.pragma_arguments, arg)
+                }
+                pos = pos + @len(value) + 2
+            }
+            a.push(&f.pragmas, hand.Pragma{
+                .comment_range = comment_range,
+                .name = "reference",
+                .args = hand.ItemSpan{ .start = @as(u32, args_start), .count = @as(u32, @len(f.pragma_arguments) - args_start) },
+            })
+            return
+        }
+        if (match(text, pos, "@")) {
+            pos = pos + 1
+            const pragma_name = extract_name(a, text, pos)
+            defer a.free(pragma_name)
+            if (!(pragma_name == "ts-check" or pragma_name == "ts-nocheck")) {
+                return
+            }
+            a.push(&f.pragmas, hand.Pragma{
+                .comment_range = comment_range,
+                .name = if (pragma_name == "ts-check") "ts-check" else "ts-nocheck",
+                .args = hand.empty_item_span(),
+            })
+            return
+        }
+    }
+    if (comment_range.kind == k.KIND_MULTI_LINE_COMMENT_TRIVIA) {
+        // strings.TrimSuffix(text, "*/")
+        if (strings.has_suffix(text, "*/")) {
+            text = text[0..@len(text) - 2]
+        }
+        var pos: i64 = 2
+        while (true) {
+            pos = skip_to(text, pos, "@")
+            if (pos < 0) {
+                break
+            }
+            // Mirrors the /@(\S+)(\s+(?:\S.*)?)?$/gm pragma regex used by TypeScript: the '@'
+            // must be immediately followed by a non-whitespace pragma name, and the remainder
+            // of the line is consumed as that pragma's arguments. As a consequence, only the
+            // first '@'-token on a line is considered, so an unrelated '@token' earlier on the
+            // line (e.g. an email address) prevents a later '@jsx' on the same line from being
+            // treated as a pragma.
+            const name_pos = pos + 1
+            const name_end = skip_non_blanks(text, name_pos)
+            if (name_end == name_pos) {
+                pos = pos + 1
+                continue
+            }
+            const line_end = line_end_pos(text, pos)
+            const pragma_name = strings.to_lower(a, text[name_pos..name_end])
+            defer a.free(pragma_name)
+            if (pragma_name == "jsx" or pragma_name == "jsxfrag" or pragma_name == "jsximportsource" or pragma_name == "jsxruntime") {
+                const start = skip_blanks(text, name_end)
+                const arg_end = skip_non_blanks(text, start)
+                if (arg_end != start) {
+                    const args_start = @len(f.pragma_arguments)
+                    a.push(&f.pragma_arguments, hand.PragmaArgument{
+                        .loc = core_text.new_text_range(comment_range.loc.pos() + start, comment_range.loc.pos() + arg_end),
+                        .name = "factory",
+                        .value = text[start..arg_end],
+                    })
+                    a.push(&f.pragmas, hand.Pragma{
+                        .comment_range = comment_range,
+                        .name = a.leak(pragma_name),
+                        .args = hand.ItemSpan{ .start = @as(u32, args_start), .count = 1 },
+                    })
+                }
+            }
+            pos = line_end
+        }
+        return
+    }
 }
 
-fn skip_non_blanks(text: str, pos: i64) i64 {
-    _ = text
-    _ = pos
-    @panic("not ported: skipNonBlanks")
+fn match(text: []u8, pos: i64, s: []u8) bool {
+    return strings.has_prefix(text[pos..], s)
 }
 
-fn skip_to(text: str, pos: i64, s: str) i64 {
-    _ = text
-    _ = pos
-    _ = s
-    @panic("not ported: skipTo")
+fn skip_blanks(text: []u8, pos_: i64) i64 {
+    var pos = pos_
+    while (pos < @len(text) and (text[pos] == ' ' or text[pos] == '\t')) {
+        pos = pos + 1
+    }
+    return pos
 }
 
-fn line_end_pos(text: str, pos: i64) i64 {
-    _ = text
-    _ = pos
-    @panic("not ported: lineEndPos")
+fn skip_non_blanks(text: []u8, pos_: i64) i64 {
+    var pos = pos_
+    while (pos < @len(text) and (text[pos] != ' ' and text[pos] != '\t' and text[pos] != '\r' and text[pos] != '\n')) {
+        pos = pos + 1
+    }
+    return pos
 }
 
-fn extract_name(text: str, pos: i64) str {
-    _ = text
-    _ = pos
-    @panic("not ported: extractName")
+fn skip_to(text: []u8, pos: i64, s: []u8) i64 {
+    if (pos >= @len(text)) {
+        return -1
+    }
+    const i = strings.index(text[pos..], s)
+    if (i < 0) {
+        return -1
+    }
+    return pos + i
 }
 
-fn extract_quoted_string(text: []u8, pos: i64) ?[]u8 from text {
-    _ = text
-    _ = pos
-    @panic("not ported: extractQuotedString")
+fn line_end_pos(text: []u8, pos_: i64) i64 {
+    var pos = pos_
+    while (pos < @len(text)) {
+        const d = su.decode_rune(text[pos..])
+        if (su.is_line_break(d.r)) {
+            return pos
+        }
+        pos = pos + d.size
+    }
+    return @len(text)
+}
+
+// Go's strings.ToLower makes a new string: an owned Buf(u8) here.
+fn extract_name(a: Allocator, text: []u8, pos_: i64) Buf(u8) {
+    var pos = pos_
+    const start = pos
+    while (pos < @len(text) and (text[pos] >= 'A' and text[pos] <= 'Z' or text[pos] >= 'a' and text[pos] <= 'z' or text[pos] == '-')) {
+        pos = pos + 1
+    }
+    return strings.to_lower(a, text[start..pos])
+}
+
+fn extract_quoted_string(text: str, pos_: i64) ?str {
+    var pos = pos_
+    if (pos == @len(text)) {
+        return null
+    }
+    const quote = text[pos]
+    if (quote != '\'' and quote != '"') {
+        return null
+    }
+    pos = pos + 1
+    const start = pos
+    while (pos < @len(text) and text[pos] != quote) {
+        pos = pos + 1
+    }
+    if (pos == @len(text)) {
+        return null
+    }
+    return text[start..pos]
+}
+
+// Pushes a SourceFile's []*FileReference onto f.file_references.
+fn push_file_references(inout f: ast.AstStore, a: Allocator, refs: []hand.FileReference) hand.ItemSpan {
+    const start = @len(f.file_references)
+    for (refs) |r| {
+        a.push(&f.file_references, r)
+    }
+    return hand.ItemSpan{ .start = @as(u32, start), .count = @as(u32, @len(refs)) }
 }

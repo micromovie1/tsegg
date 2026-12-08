@@ -13,6 +13,9 @@ const languagevariant = @import("../core/languagevariant.egg")
 const tristate = @import("../core/tristate.egg")
 const mf = @import("modifierflags.egg")
 const utilities = @import("utilities.egg")
+const comment = @import("comment.egg")
+const core_text = @import("../core/text.egg")
+const modulekind = @import("../core/modulekind.egg")
 
 // ModifierList: a NodeList with the flags of its modifiers.
 fn new_modifier_list(inout f: g.AstStore, a: Allocator, nodes: []g.NodeId) g.NodeListId {
@@ -46,13 +49,41 @@ const SourceFileData = struct {
     uses_uri_style_node_core_modules: tristate.Tristate
     identifier_count: i64
     has_lazy_jsdoc: bool
+    comment_directives: ItemSpan // []CommentDirective
     reparsed_clones: g.NodeListId
+    pragmas: ItemSpan // []Pragma
+    referenced_files: ItemSpan // []*FileReference
+    type_reference_directives: ItemSpan // []*FileReference
+    lib_reference_directives: ItemSpan // []*FileReference
+    check_js_directive: ?CheckJsDirective
     node_count: i64
     text_count: i64
     common_js_module_indicator: g.NodeId
     // If this is the SourceFile itself, then this module was "forced"
     // to be an external module (previously "true").
     external_module_indicator: g.NodeId
+}
+
+// A Go slice kept on a SourceFile ([]CommentDirective, []Pragma,
+// []*FileReference, a pragma's arguments): items[start..start + count] of
+// the AstStore's store of that type (comment_directives, pragmas,
+// file_references, pragma_arguments), which, unlike SourceFileData, may not
+// hold buffers.
+const ItemSpan = struct {
+    start: u32
+    count: u32
+}
+
+fn empty_item_span() ItemSpan {
+    return ItemSpan{ .start = 0, .count = 0 }
+}
+
+const CommentDirective = comment.CommentDirective
+
+// CheckJsDirective
+const CheckJsDirective = struct {
+    enabled: bool
+    range: comment.CommentRange
 }
 
 fn new_source_file(inout f: g.AstStore, a: Allocator, opts: parseoptions.SourceFileParseOptions, text_: str, statements: g.NodeListId, end_of_file_token: g.NodeId) g.NodeId {
@@ -76,7 +107,13 @@ fn new_source_file(inout f: g.AstStore, a: Allocator, opts: parseoptions.SourceF
         .uses_uri_style_node_core_modules = tristate.TS_UNKNOWN,
         .identifier_count = 0,
         .has_lazy_jsdoc = false,
+        .comment_directives = empty_item_span(),
         .reparsed_clones = g.NODE_LIST_ID_NONE,
+        .pragmas = empty_item_span(),
+        .referenced_files = empty_item_span(),
+        .type_reference_directives = empty_item_span(),
+        .lib_reference_directives = empty_item_span(),
+        .check_js_directive = null,
         .node_count = 0,
         .text_count = 0,
         .common_js_module_indicator = g.NODE_ID_NONE,
@@ -590,4 +627,41 @@ fn children(f: g.AstStore, a: Allocator, n: g.NodeId) g.NodeListId {
     a.append_str(&b, "Unhandled case in Node.Children: ")
     a.append_str(&b, f.kind(n).string(a))
     @panic(b)
+}
+
+// FileReference
+const FileReference = struct {
+    loc: core_text.TextRange
+    file_name: str
+    resolution_mode: modulekind.ResolutionMode
+    preserve: bool
+}
+
+// PragmaArgument
+const PragmaArgument = struct {
+    loc: core_text.TextRange
+    name: str
+    value: str
+}
+
+// Pragma. Go's Args, a map[string]PragmaArgument, is a span of the
+// AstStore's pragma_arguments with at most one argument of each name, found
+// with pragma_arg.
+const Pragma = struct {
+    comment_range: comment.CommentRange
+    name: str
+    args: ItemSpan
+}
+
+// pragma.Args[name]
+fn pragma_arg(f: g.AstStore, pragma: Pragma, name: []u8) ?PragmaArgument {
+    var i: i64 = 0
+    while (i < @as(i64, pragma.args.count)) {
+        const arg = f.pragma_arguments[@as(i64, pragma.args.start) + i]
+        if (arg.name == name) {
+            return arg
+        }
+        i = i + 1
+    }
+    return null
 }
