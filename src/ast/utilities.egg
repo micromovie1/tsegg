@@ -290,3 +290,56 @@ fn tag_names_are_equivalent(f: g.AstStore, a: Allocator, lhs: g.NodeId, rhs: g.N
     }
     @panic("Unhandled case in TagNamesAreEquivalent")
 }
+
+fn is_function_like_declaration_kind(kind: k.Kind) bool {
+    switch (kind) {
+        k.KIND_FUNCTION_DECLARATION, k.KIND_METHOD_DECLARATION, k.KIND_CONSTRUCTOR, k.KIND_GET_ACCESSOR, k.KIND_SET_ACCESSOR, k.KIND_FUNCTION_EXPRESSION, k.KIND_ARROW_FUNCTION => {
+            return true
+        }
+        else => {}
+    }
+    return false
+}
+
+fn is_function_like_kind(kind: k.Kind) bool {
+    switch (kind) {
+        k.KIND_METHOD_SIGNATURE, k.KIND_CALL_SIGNATURE, k.KIND_JSDOC_SIGNATURE, k.KIND_CONSTRUCT_SIGNATURE, k.KIND_INDEX_SIGNATURE, k.KIND_FUNCTION_TYPE, k.KIND_CONSTRUCTOR_TYPE => {
+            return true
+        }
+        else => {}
+    }
+    return is_function_like_declaration_kind(kind)
+}
+
+// Determines if a node is function- or signature-like.
+fn is_function_like(f: g.AstStore, node: g.NodeId) bool {
+    return node != g.NODE_ID_NONE and is_function_like_kind(f.kind(node))
+}
+
+fn is_modifier(f: g.AstStore, node: g.NodeId) bool {
+    return g.is_modifier_kind(f.kind(node))
+}
+
+fn can_have_illegal_decorators(f: g.AstStore, node: g.NodeId) bool {
+    switch (f.kind(node)) {
+        k.KIND_PROPERTY_ASSIGNMENT, k.KIND_SHORTHAND_PROPERTY_ASSIGNMENT, k.KIND_FUNCTION_DECLARATION, k.KIND_CONSTRUCTOR, k.KIND_INDEX_SIGNATURE, k.KIND_CLASS_STATIC_BLOCK_DECLARATION, k.KIND_MISSING_DECLARATION, k.KIND_VARIABLE_STATEMENT, k.KIND_INTERFACE_DECLARATION, k.KIND_TYPE_ALIAS_DECLARATION, k.KIND_ENUM_DECLARATION, k.KIND_MODULE_DECLARATION, k.KIND_IMPORT_EQUALS_DECLARATION, k.KIND_IMPORT_DECLARATION, k.KIND_JS_IMPORT_DECLARATION, k.KIND_NAMESPACE_EXPORT_DECLARATION, k.KIND_EXPORT_DECLARATION, k.KIND_EXPORT_ASSIGNMENT => {
+            return true
+        }
+        else => {}
+    }
+    return false
+}
+
+fn can_have_decorators(f: g.AstStore, node: g.NodeId) bool {
+    switch (f.kind(node)) {
+        k.KIND_PARAMETER, k.KIND_PROPERTY_DECLARATION, k.KIND_METHOD_DECLARATION, k.KIND_GET_ACCESSOR, k.KIND_SET_ACCESSOR, k.KIND_CLASS_EXPRESSION, k.KIND_CLASS_DECLARATION => {
+            return true
+        }
+        else => {}
+    }
+    return false
+}
+
+fn is_question_token(f: g.AstStore, node: g.NodeId) bool {
+    return node != g.NODE_ID_NONE and f.kind(node) == k.KIND_QUESTION_TOKEN
+}

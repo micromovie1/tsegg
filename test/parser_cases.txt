@@ -197,3 +197,29 @@ let f = <open>
 x;
 // @ts-ignore
 y;
+=== js typescript only syntax
+let a: number = 1;
+function f<T>(x?: T, public y): void {}
+declare function g(): void;
+interface I {}
+type T = 1;
+enum E { A }
+namespace N {}
+import type { X } from "x";
+import { type Y } from "y";
+export type { Z };
+export { type W };
+import q = require("q");
+export = q;
+class C<T> implements I { private p?: number; abstract m(): void; readonly r = 1; static s = 2 }
+x!;
+y as any;
+z satisfies any;
+h<number>();
+new K<string>();
+const v = <T>(u) => u;
+=== js decorators
+@dec export @dec2 class A {}
+export @dec default class B {}
+@dec function f() {}
+class D { @dec m() {} }
