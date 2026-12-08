@@ -1740,15 +1740,15 @@ KindSourceFile [0,80] 0
     KindAwaitExpression [12,22] 8192
       KindParenthesizedExpression [18,22] 8192
         KindIdentifier [20,21] 8192 |x|
-  KindVariableStatement [23,38] 8192
-    KindVariableDeclarationList [23,37] 8193
-      KindVariableDeclaration [27,37] 8192
-        KindIdentifier [27,29] 8192 |y|
-        KindAwaitExpression [31,37] 8192
-          KindIdentifier [37,37] 40960 ||
-  KindExpressionStatement [38,45] 0
-    KindCallExpression [38,44] 0
-      KindIdentifier [38,42] 0 |foo|
+  KindExpressionStatement [23,30] 0
+    KindCallExpression [23,29] 0
+      KindIdentifier [23,27] 0 |foo|
+  KindVariableStatement [30,45] 8192
+    KindVariableDeclarationList [30,44] 8193
+      KindVariableDeclaration [34,44] 8192
+        KindIdentifier [34,36] 8192 |y|
+        KindAwaitExpression [38,44] 8192
+          KindIdentifier [44,44] 40960 ||
   KindExpressionStatement [45,60] 0
     KindBinaryExpression [45,59] 0
       KindAwaitExpression [45,53] 0
@@ -1761,7 +1761,7 @@ KindSourceFile [0,80] 0
   KindExportDeclaration [69,80] 0
     KindNamedExports [76,79] 8192
   KindEndOfFile [80,80] 0
-error 1109 [37,38) Expression expected.
+error 1109 [44,45) Expression expected.
 nodes=41 identifiers=11
 === top level await in a script
 KindSourceFile [0,26] 0

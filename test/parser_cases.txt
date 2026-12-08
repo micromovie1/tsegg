@@ -226,8 +226,8 @@ class D { @dec m() {} }
 === top level await
 const a = 1;
 await (x);
-let y = await;
 foo();
+let y = await;
 await x
   + 1;
 await y;
