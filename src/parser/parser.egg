@@ -181,8 +181,10 @@ const Parser = struct {
         a.free(self.missing_lists)
     }
 
+    // Go's setParentFromContext closure is written out where it is used
+    // (override_parent_in_immediate_children): an Egg closure cannot be
+    // stored.
     fn initialize_closures(inout p: Parser) void {
-        @panic("not ported: initializeClosures")
     }
 
     fn is_java_script(inout p: Parser) bool {
@@ -7325,9 +7327,19 @@ fn is_double_quoted_string(f: ast.AstStore, node: ast.NodeId) bool {
     return f.is_string_literal(node) and f.string_literal(node).token_flags & tf.TOKEN_FLAGS_SINGLE_QUOTE == 0
 }
 
-fn parse_isolated_entity_name(text: str) ast.NodeId {
-    _ = text
-    @panic("not ported: ParseIsolatedEntityName")
+// Go takes a parser from its pool; here one is made, given the program's
+// stores, and hands them back. The result's file is the entity name, or
+// NODE_ID_NONE where Go returns nil.
+fn parse_isolated_entity_name(a: Allocator, sink factory: ast.AstStore, sink diags: diag.DiagnosticStore, text: str) ParseResult {
+    var p = new_parser(a, factory, diags)
+    p.initialize_state(parseoptions.SourceFileParseOptions{ .file_name = "", .path_key = "", .external_module_indicator_options = parseoptions.ExternalModuleIndicatorOptions{ .jsx = false, .force = false } }, text, scriptkind.SCRIPT_KIND_JS)
+    _ = p.next_token()
+    const entity_name = p.parse_entity_name(true, false, 0)
+    var result = ast.NODE_ID_NONE
+    if (p.token == k.KIND_END_OF_FILE and @len(p.diagnostics) == 0) {
+        result = entity_name
+    }
+    return p.finish(result)
 }
 
 fn is_declare_modifier(f: ast.AstStore, modifier: ast.NodeId) bool {

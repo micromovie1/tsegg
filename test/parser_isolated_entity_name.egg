@@ -1,0 +1,56 @@
+// parser.ParseIsolatedEntityName: test/parser_isolated_entity_name.expected
+// is what the Go code prints for the same texts
+// (tools/goref.sh parser_isolated_entity_name).
+uses io, alloc
+
+const parser = @import("tsegg/parser/parser")
+const ast = @import("tsegg/ast/ast_generated")
+const hand = @import("tsegg/ast/ast")
+const diag = @import("tsegg/ast/diagnostic")
+const k = @import("tsegg/ast/kind_generated")
+
+fn dump(io: Io, a: Allocator, f: ast.AstStore, n: ast.NodeId, depth: i64) void {
+    var line: Buf(u8) = .empty
+    defer a.free(line)
+    var i: i64 = 0
+    while (i < depth) {
+        a.append_str(&line, "  ")
+        i = i + 1
+    }
+    a.append_str(&line, f.kind(n).string(a))
+    a.append_str(&line, " [")
+    a.append_int(&line, f.pos(n))
+    a.append_str(&line, ",")
+    a.append_int(&line, f.end(n))
+    a.append_str(&line, "] ")
+    a.append_int(&line, @as(i64, @as(u32, f.flags(n))))
+    if (f.kind(n) == k.KIND_IDENTIFIER or f.kind(n) == k.KIND_PRIVATE_IDENTIFIER) {
+        a.append_str(&line, " |")
+        a.append_str(&line, hand.text(f, a, n))
+        a.append_str(&line, "|")
+    }
+    io.print(line)
+    _ = f.for_each_child(n, fn(c: ast.NodeId) bool {
+        dump(io, a, f, c, depth + 1)
+        return false
+    })
+}
+
+fn main(io: Io, a: Allocator) void {
+    var factory = ast.new_ast_store(a)
+    var diags = diag.new_diagnostic_store(a)
+    for ([_]str{ "a", "a.b.c", "  a . b  ", "this.x", "default.if", "a.", "a b", "", "1", "a.#b", "a.b;" }) |text| {
+        // Go's %q of text with nothing to escape.
+        io.print("=== \"", text, "\"")
+        const r = parser.parse_isolated_entity_name(a, factory, diags, text)
+        factory = r.factory
+        diags = r.diags
+        if (r.file != ast.NODE_ID_NONE) {
+            dump(io, a, factory, r.file, 0)
+        } else {
+            io.print("nil")
+        }
+    }
+    factory.free(a)
+    diags.free(a)
+}

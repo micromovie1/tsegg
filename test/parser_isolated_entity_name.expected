@@ -1,0 +1,32 @@
+=== "a"
+KindIdentifier [0,1] 65536 |a|
+=== "a.b.c"
+KindQualifiedName [0,5] 65536
+  KindQualifiedName [0,3] 65536
+    KindIdentifier [0,1] 65536 |a|
+    KindIdentifier [2,3] 65536 |b|
+  KindIdentifier [4,5] 65536 |c|
+=== "  a . b  "
+KindQualifiedName [0,7] 65536
+  KindIdentifier [0,3] 65536 |a|
+  KindIdentifier [5,7] 65536 |b|
+=== "this.x"
+KindQualifiedName [0,6] 65536
+  KindIdentifier [0,4] 65536 |this|
+  KindIdentifier [5,6] 65536 |x|
+=== "default.if"
+KindQualifiedName [0,10] 65536
+  KindIdentifier [0,7] 65536 |default|
+  KindIdentifier [8,10] 65536 |if|
+=== "a."
+nil
+=== "a b"
+nil
+=== ""
+nil
+=== "1"
+nil
+=== "a.#b"
+nil
+=== "a.b;"
+nil
