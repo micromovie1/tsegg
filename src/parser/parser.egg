@@ -590,8 +590,132 @@ const Parser = struct {
     }
 
     fn reparse_top_level_await(inout p: Parser, source_file: ast.NodeId) ast.NodeId {
-        _ = source_file
-        @panic("not ported: reparseTopLevelAwait")
+        if (@len(p.possible_await_spans) % 2 == 1) {
+            @panic("possibleAwaitSpans malformed: odd number of indices, not paired into spans.")
+        }
+        var statements: Buf(ast.NodeId) = .empty
+        defer p.a.free(statements)
+        const saved_parse_diagnostics = @replace(&p.diagnostics, .empty)
+        defer p.a.free(saved_parse_diagnostics)
+        // sourceFile.Statements.Nodes, copied: the store grows while reparsing.
+        const source_statements = p.factory.source_file(source_file).statements
+        var nodes: Buf(ast.NodeId) = .empty
+        defer p.a.free(nodes)
+        for (p.factory.node_list_nodes(source_statements)) |s| {
+            p.a.push(&nodes, s)
+        }
+
+        var after_await_statement: i64 = 0
+        var i: i64 = 0
+        while (i < @len(p.possible_await_spans)) {
+            const next_await_statement = p.possible_await_spans[i]
+            // append all non-await statements between afterAwaitStatement and nextAwaitStatement
+            const prev_statement = nodes[after_await_statement]
+            const next_statement = nodes[next_await_statement]
+            for (nodes[after_await_statement..next_await_statement]) |s| {
+                p.a.push(&statements, s)
+            }
+
+            // append all diagnostics associated with the copied range
+            var diagnostic_start: i64 = -1
+            var j: i64 = 0
+            while (j < @len(saved_parse_diagnostics)) {
+                if (p.diags.pos(saved_parse_diagnostics[j]) >= p.factory.pos(prev_statement)) {
+                    diagnostic_start = j
+                    break
+                }
+                j = j + 1
+            }
+            var diagnostic_end: i64 = -1
+            if (diagnostic_start >= 0) {
+                j = diagnostic_start
+                while (j < @len(saved_parse_diagnostics)) {
+                    if (p.diags.pos(saved_parse_diagnostics[j]) >= p.factory.pos(next_statement)) {
+                        diagnostic_end = j - diagnostic_start
+                        break
+                    }
+                    j = j + 1
+                }
+            }
+            if (diagnostic_start >= 0) {
+                var slice_end = @len(saved_parse_diagnostics)
+                if (diagnostic_end >= 0) {
+                    slice_end = diagnostic_start + diagnostic_end
+                }
+                for (saved_parse_diagnostics[diagnostic_start..slice_end]) |d| {
+                    p.a.push(&p.diagnostics, d)
+                }
+            }
+
+            var state = p.mark()
+            // reparse all statements between start and pos. We skip existing diagnostics for the same range and allow the parser to generate new ones.
+            p.context_flags = p.context_flags | nf.NODE_FLAGS_AWAIT_CONTEXT
+            p.scanner.reset_pos(p.factory.pos(next_statement))
+            _ = p.next_token()
+
+            after_await_statement = p.possible_await_spans[i + 1]
+            while (p.token != k.KIND_END_OF_FILE) {
+                const start_pos = p.scanner.token_full_start()
+                const statement = p.parse_statement()
+                p.a.push(&statements, statement)
+                if (start_pos == p.scanner.token_full_start()) {
+                    _ = p.next_token()
+                }
+                if (after_await_statement < @len(nodes)) {
+                    const last_await_statement = nodes[after_await_statement - 1]
+                    if (p.factory.end(statement) == p.factory.end(last_await_statement)) {
+                        // done reparsing this section
+                        break
+                    }
+                    if (p.factory.end(statement) > p.factory.end(last_await_statement)) {
+                        // we ate into the next statement, so we must continue reparsing the next span
+                        i = i + 2
+                        if (i < @len(p.possible_await_spans)) {
+                            after_await_statement = p.possible_await_spans[i + 1]
+                        } else {
+                            after_await_statement = @len(nodes)
+                        }
+                    }
+                }
+            }
+
+            // Keep diagnostics from the reparse
+            state.diagnostics_len = @len(p.diagnostics)
+            p.rewind(state)
+            i = i + 2
+        }
+
+        // append all statements between pos and the end of the list
+        if (after_await_statement < @len(nodes)) {
+            const prev_statement = nodes[after_await_statement]
+            for (nodes[after_await_statement..]) |s| {
+                p.a.push(&statements, s)
+            }
+
+            // append all diagnostics associated with the copied range
+            var diagnostic_start: i64 = -1
+            var j: i64 = 0
+            while (j < @len(saved_parse_diagnostics)) {
+                if (p.diags.pos(saved_parse_diagnostics[j]) >= p.factory.pos(prev_statement)) {
+                    diagnostic_start = j
+                    break
+                }
+                j = j + 1
+            }
+            if (diagnostic_start >= 0) {
+                for (saved_parse_diagnostics[diagnostic_start..]) |d| {
+                    p.a.push(&p.diagnostics, d)
+                }
+            }
+        }
+
+        const data = p.factory.source_file(source_file)
+        const list = p.new_node_list(p.factory.node_list_loc(source_statements), statements[0..])
+        const result = hand.new_source_file(&p.factory, p.a, data.parse_options, p.source_text, list, data.end_of_file_token)
+        for (statements) |s| {
+            p.factory.set_parent(s, result) // force (re)set parent to reparsed source file
+        }
+        return result
     }
 
     fn parse_list_index(inout p: Parser, kind: ParsingContext, parse_element: fn(inout Parser, i64) ast.NodeId) Buf(ast.NodeId) {
