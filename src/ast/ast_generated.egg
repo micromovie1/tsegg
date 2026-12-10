@@ -14,6 +14,7 @@ const mf = @import("modifierflags.egg")
 const tf = @import("tokenflags.egg")
 const core_text = @import("../core/text.egg")
 const hand = @import("ast.egg")
+const map = @import("std/map")
 
 const NodeId = distinct u32
 const NodeListId = distinct u32
@@ -1325,6 +1326,7 @@ const AstStore = struct {
     text_lists: Buf(TextListHeader)
     text_items: Buf(str)
     text_count_: i64
+    jsdoc_cache: map.HashMap(NodeId, NodeListId)
     comment_directives: Buf(hand.CommentDirective)
     pragmas: Buf(hand.Pragma)
     pragma_arguments: Buf(hand.PragmaArgument)
@@ -1521,6 +1523,7 @@ const AstStore = struct {
         a.free(self.list_items)
         a.free(self.text_lists)
         a.free(self.text_items)
+        a.free(self.jsdoc_cache)
         a.free(self.comment_directives)
         a.free(self.pragmas)
         a.free(self.pragma_arguments)
@@ -11189,6 +11192,7 @@ fn new_ast_store(a: Allocator) AstStore {
         .text_lists = .empty,
         .text_items = .empty,
         .text_count_ = 0,
+        .jsdoc_cache = map.HashMap(NodeId, NodeListId).init(),
         .comment_directives = .empty,
         .pragmas = .empty,
         .pragma_arguments = .empty,

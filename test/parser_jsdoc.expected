@@ -1,0 +1,194 @@
+=== ts basic comment and links
+node KindFunctionDeclaration [0,231] flags=69206016
+  KindJSDoc [0,215] 4194304
+    KindJSDocText [0,20] 4194304 |Summary with |
+    KindJSDocLink [20,41] 4194304 |label|
+      KindQualifiedName [27,34] 4194304
+        KindIdentifier [27,30] 4194304 |Foo|
+        KindIdentifier [31,34] 4194304 |Bar|
+    KindJSDocText [41,46] 4194304 | and |
+    KindJSDocLinkCode [46,65] 4194304 ||
+      KindQualifiedName [57,64] 4194304
+        KindIdentifier [57,60] 4194304 |Baz|
+        KindIdentifier [61,64] 4194304 |qux|
+    KindJSDocText [65,70] 4194304 | and |
+    KindJSDocLinkPlain [70,86] 4194304 ||
+      KindIdentifier [82,85] 4194304 |Qux|
+    KindJSDocText [86,128] 4194304 |.\n```ts\n@notATag {string}\n```|
+    KindJSDocSeeTag [128,153] 4194304
+      KindIdentifier [129,132] 4194304 |see|
+      KindJSDocNameReference [133,140] 4194304
+        KindQualifiedName [133,140] 4194304
+          KindIdentifier [133,136] 4194304 |Foo|
+          KindIdentifier [137,140] 4194304 |Bar|
+      KindJSDocText [140,153] 4194304 |see text|
+    KindJSDocSeeTag [153,181] 4194304
+      KindIdentifier [154,157] 4194304 |see|
+      KindJSDocText [158,181] 4194304 |https://example.com|
+    KindJSDocDeprecatedTag [181,213] 4194304
+      KindIdentifier [182,192] 4194304 |deprecated|
+      KindJSDocText [193,213] 4194304 |use something else|
+=== ts params returns throws this
+node KindFunctionDeclaration [0,298] flags=2097152
+  KindJSDoc [0,251] 4194304
+    KindJSDocThisTag [7,25] 4194304
+      KindIdentifier [8,12] 4194304 |this|
+      KindJSDocTypeExpression [13,21] 4194304
+        KindTypeReference [14,20] 4194304
+          KindIdentifier [14,20] 4194304 |MyThis|
+      KindJSDocText [23,25] 4194304 |*|
+    KindJSDocParameterTag [25,52] 4194304
+      KindIdentifier [26,31] 4194304 |param|
+      KindJSDocTypeExpression [32,40] 4194304
+        KindStringKeyword [33,39] 4194304
+      KindIdentifier [41,42] 4194304 |a|
+      KindJSDocText [43,52] 4194304 |first|
+    KindJSDocParameterTag [52,87] 4194304
+      KindIdentifier [53,58] 4194304 |param|
+      KindJSDocTypeExpression [59,67] 4194304
+        KindNumberKeyword [60,66] 4194304
+      KindIdentifier [69,70] 4194304 |b|
+      KindJSDocText [74,87] 4194304 |optional|
+    KindJSDocParameterTag [87,192] 4194304
+      KindIdentifier [88,93] 4194304 |param|
+      KindIdentifier [103,107] 4194304 |opts|
+      KindJSDocTypeExpression [119,192] 4194304
+        KindJSDocTypeLiteral [119,192] 4194304
+          KindJSDocParameterTag [119,154] 4194304
+            KindIdentifier [120,125] 4194304 |param|
+            KindJSDocTypeExpression [126,134] 4194304
+              KindStringKeyword [127,133] 4194304
+            KindQualifiedName [135,141] 4194304
+              KindIdentifier [135,139] 4194304 |opts|
+              KindIdentifier [140,141] 4194304 |x|
+            KindJSDocText [142,154] 4194304 |nested x|
+          KindJSDocParameterTag [154,192] 4194304
+            KindIdentifier [155,160] 4194304 |param|
+            KindJSDocTypeExpression [161,170] 4194304
+              KindBooleanKeyword [162,169] 4194304
+            KindQualifiedName [172,178] 4194304
+              KindIdentifier [172,176] 4194304 |opts|
+              KindIdentifier [177,178] 4194304 |y|
+            KindJSDocText [179,192] 4194304 |nested y|
+      KindJSDocText [108,119] 4194304 |options|
+    KindJSDocReturnTag [192,227] 4194304
+      KindIdentifier [193,200] 4194304 |returns|
+      KindJSDocTypeExpression [201,216] 4194304
+        KindTypeReference [202,215] 4194304
+          KindIdentifier [202,209] 4194304 |Promise|
+          KindVoidKeyword [210,214] 4194304
+      KindJSDocText [216,227] 4194304 |result|
+    KindJSDocThrowsTag [227,249] 4194304
+      KindIdentifier [228,234] 4194304 |throws|
+      KindJSDocTypeExpression [235,242] 4194304
+        KindTypeReference [236,241] 4194304
+          KindIdentifier [236,241] 4194304 |Error|
+      KindJSDocText [242,249] 4194304 |boom|
+=== ts typedef callback overload template
+node KindVariableStatement [0,143] flags=2097152
+  KindJSDoc [0,130] 4194304
+    KindJSDocTemplateTag [7,43] 4194304
+      KindIdentifier [8,16] 4194304 |template|
+      KindJSDocTypeExpression [17,25] 4194304
+        KindObjectKeyword [18,24] 4194304
+      KindTypeParameter [26,27] 4194304
+        KindIdentifier [26,27] 4194304 |T|
+      KindTypeParameter [29,39] 4194304
+        KindIdentifier [30,31] 4194304 |U|
+        KindStringKeyword [32,38] 4194304
+    KindJSDocTypedefTag [43,128] 4194304
+      KindIdentifier [44,51] 4194304 |typedef|
+      KindJSDocTypeLiteral [76,128] 4194304
+        KindJSDocPropertyTag [76,102] 4194304
+          KindIdentifier [77,85] 4194304 |property|
+          KindJSDocTypeExpression [86,89] 4194304
+            KindTypeReference [87,88] 4194304
+              KindIdentifier [87,88] 4194304 |T|
+          KindIdentifier [90,91] 4194304 |a|
+          KindJSDocText [92,102] 4194304 |prop a|
+        KindJSDocPropertyTag [102,128] 4194304
+          KindIdentifier [103,111] 4194304 |property|
+          KindJSDocTypeExpression [112,115] 4194304
+            KindTypeReference [113,114] 4194304
+              KindIdentifier [113,114] 4194304 |U|
+          KindIdentifier [117,118] 4194304 |b|
+          KindJSDocText [119,128] 4194304 |prop b|
+      KindModuleDeclaration [61,72] 4194304
+        KindIdentifier [61,65] 4194304 |MyNS|
+        KindIdentifier [66,72] 4456448 |MyType|
+node KindVariableStatement [143,224] flags=2097152
+  KindJSDoc [143,211] 4194304
+    KindJSDocCallbackTag [151,209] 4194304
+      KindIdentifier [152,160] 4194304 |callback|
+      KindJSDocSignature [169,209] 4194304
+        KindJSDocParameterTag [169,190] 4194304
+          KindIdentifier [170,175] 4194304 |param|
+          KindJSDocTypeExpression [176,184] 4194304
+            KindStringKeyword [177,183] 4194304
+          KindIdentifier [185,186] 4194304 |s|
+        KindJSDocReturnTag [190,209] 4194304
+          KindIdentifier [191,198] 4194304 |returns|
+          KindJSDocTypeExpression [199,207] 4194304
+            KindNumberKeyword [200,206] 4194304
+      KindIdentifier [161,165] 4194304 |MyCb|
+node KindFunctionDeclaration [224,320] flags=2097152
+  KindJSDoc [224,287] 4194304
+    KindJSDocOverloadTag [232,285] 4194304
+      KindIdentifier [233,241] 4194304 |overload|
+      KindJSDocSignature [232,285] 4194304
+        KindJSDocParameterTag [245,266] 4194304
+          KindIdentifier [246,251] 4194304 |param|
+          KindJSDocTypeExpression [252,260] 4194304
+            KindNumberKeyword [253,259] 4194304
+          KindIdentifier [261,262] 4194304 |n|
+        KindJSDocReturnTag [266,285] 4194304
+          KindIdentifier [267,274] 4194304 |returns|
+          KindJSDocTypeExpression [275,283] 4194304
+            KindStringKeyword [276,282] 4194304
+=== ts class tags satisfies import unknown
+node KindClassDeclaration [0,234] flags=2097152
+  KindJSDoc [0,223] 4194304
+    KindJSDocImportTag [7,39] 4194304
+      KindIdentifier [8,14] 4194304 |import|
+      KindImportClause [15,22] 4194304
+        KindNamedImports [15,22] 4194304
+          KindImportSpecifier [16,20] 4194304
+            KindIdentifier [16,20] 4194304 |Foo|
+      KindStringLiteral [27,35] 4194304 |./foo|
+      KindJSDocText [35,39] 4194304 |*|
+    KindJSDocAugmentsTag [39,66] 4194304
+      KindIdentifier [40,47] 4194304 |extends|
+      KindExpressionWithTypeArguments [49,61] 4194304
+        KindIdentifier [49,53] 4194304 |Base|
+        KindStringKeyword [54,60] 4194304
+      KindJSDocText [62,66] 4194304 |*|
+    KindJSDocImplementsTag [66,97] 4194304
+      KindIdentifier [67,77] 4194304 |implements|
+      KindExpressionWithTypeArguments [79,92] 4194304
+        KindIdentifier [79,84] 4194304 |Iface|
+        KindNumberKeyword [85,91] 4194304
+      KindJSDocText [93,97] 4194304 |*|
+    KindJSDocPublicTag [97,108] 4194304
+      KindIdentifier [98,104] 4194304 |public|
+    KindJSDocPrivateTag [108,120] 4194304
+      KindIdentifier [109,116] 4194304 |private|
+    KindJSDocProtectedTag [120,134] 4194304
+      KindIdentifier [121,130] 4194304 |protected|
+    KindJSDocReadonlyTag [134,147] 4194304
+      KindIdentifier [135,143] 4194304 |readonly|
+    KindJSDocOverrideTag [147,160] 4194304
+      KindIdentifier [148,156] 4194304 |override|
+    KindJSDocSatisfiesTag [160,199] 4194304
+      KindIdentifier [161,170] 4194304 |satisfies|
+      KindJSDocTypeExpression [171,195] 4194304
+        KindTypeReference [172,194] 4194304
+          KindIdentifier [172,178] 4194304 |Record|
+          KindStringKeyword [179,185] 4194304
+          KindNumberKeyword [186,193] 4194304
+    KindJSDocUnknownTag [199,221] 4194304
+      KindIdentifier [200,209] 4194304 |customTag|
+      KindJSDocText [210,221] 4194304 |some text|
+=== js diagnostics and jsdoc import ref
+jsdoc_error 1223 [44,49) 'type' tag already specified.
+jsdoc_error 1223 [83,91) 'returns' tag already specified.
+import KindStringLiteral [21,33] |from-jsdoc|

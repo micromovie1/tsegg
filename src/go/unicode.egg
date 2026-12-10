@@ -92,3 +92,28 @@ fn simple_fold(r: i32) i32 {
     }
     return to_upper(r)
 }
+
+// Port of Go's unicode.IsSpace.
+fn is_space(r: i32) bool {
+    if (r <= 255) {
+        switch (r) {
+            '\t', '\n', 0x0B, 0x0C, '\r', ' ', 0x85, 0xA0 => {
+                return true
+            }
+            else => {
+                return false
+            }
+        }
+    }
+    if (0x2000 <= r and r <= 0x200A) {
+        return true
+    }
+    switch (r) {
+        0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000 => {
+            return true
+        }
+        else => {
+            return false
+        }
+    }
+}

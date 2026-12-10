@@ -1,8 +1,10 @@
-// Port of tsc/internal/parser/utilities.go. GetJSDocCommentRanges comes
-// with the JSDoc parser (it needs the scanner's comment ranges).
+// Port of tsc/internal/parser/utilities.go.
+uses alloc
 
 const k = @import("../ast/kind_generated.egg")
 const ast = @import("../ast/ast_generated.egg")
+const comment = @import("../ast/comment.egg")
+const tokens = @import("../scanner/tokens.egg")
 const scriptkind = @import("../core/scriptkind.egg")
 const languagevariant = @import("../core/languagevariant.egg")
 
@@ -25,7 +27,40 @@ fn token_is_identifier_or_keyword_or_greater_than(token: k.Kind) bool {
     return token == k.KIND_GREATER_THAN_TOKEN or token_is_identifier_or_keyword(token)
 }
 
-// GetJSDocCommentRanges: ported with the JSDoc parser.
+fn get_jsdoc_comment_ranges(a: Allocator, f: ast.AstStore, node: ast.NodeId, text: []u8) Buf(comment.CommentRange) {
+    var raw: Buf(comment.CommentRange) = .empty
+    defer a.free(raw)
+    const pos = f.pos(node)
+    switch (f.kind(node)) {
+        k.KIND_PARAMETER, k.KIND_TYPE_PARAMETER, k.KIND_FUNCTION_EXPRESSION, k.KIND_ARROW_FUNCTION, k.KIND_PARENTHESIZED_EXPRESSION, k.KIND_VARIABLE_DECLARATION, k.KIND_EXPORT_SPECIFIER => {
+            tokens.get_trailing_comment_ranges(text, pos, fn(r: comment.CommentRange) bool {
+                a.push(&raw, r)
+                return true
+            })
+            tokens.get_leading_comment_ranges(text, pos, fn(r: comment.CommentRange) bool {
+                a.push(&raw, r)
+                return true
+            })
+        }
+        else => {
+            tokens.get_leading_comment_ranges(text, pos, fn(r: comment.CommentRange) bool {
+                a.push(&raw, r)
+                return true
+            })
+        }
+    }
+    // Keep if the comment starts with '/**' but not if it is '/**/'
+    var out: Buf(comment.CommentRange) = .empty
+    const node_end = f.end(node)
+    for (raw) |c| {
+        const comment_start = c.loc.pos()
+        const comment_len = c.loc.end() - comment_start
+        if (!(c.loc.end() > node_end or comment_len < 4 or text[comment_start + 1] != '*' or text[comment_start + 2] != '*' or text[comment_start + 3] == '/')) {
+            a.push(&out, c)
+        }
+    }
+    return out
+}
 
 fn is_keyword_or_punctuation(token: k.Kind) bool {
     return ast.is_keyword_kind(token) or ast.is_punctuation_kind(token)
