@@ -138,6 +138,46 @@ fn index_byte(s: []u8, c: u8) i64 {
     return -1
 }
 
+// Index of the first instance of any Unicode code point from chars in s, or -1.
+fn index_any(s: []u8, chars: []u8) i64 {
+    if (@len(chars) == 0) {
+        return -1
+    }
+    var ascii_chars = true
+    var ci: i64 = 0
+    while (ci < @len(chars)) {
+        if (chars[ci] >= 128) {
+            ascii_chars = false
+            break
+        }
+        ci = ci + 1
+    }
+    if (ascii_chars) {
+        var i: i64 = 0
+        while (i < @len(s)) {
+            if (index_byte(chars, s[i]) >= 0) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+    var i: i64 = 0
+    while (i < @len(s)) {
+        const d = util.decode_rune(s[i..])
+        var j: i64 = 0
+        while (j < @len(chars)) {
+            const cd = util.decode_rune(chars[j..])
+            if (d.r == cd.r) {
+                return i
+            }
+            j = j + cd.size
+        }
+        i = i + d.size
+    }
+    return -1
+}
+
 // Index of the last c in s, or -1.
 fn last_index_byte(s: []u8, c: u8) i64 {
     var i = @len(s) - 1

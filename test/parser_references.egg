@@ -1,0 +1,173 @@
+// parser collectExternalModuleReferences: test/parser_references.expected is
+// what the Go code prints for the same cases (tools/goref.sh parser_references).
+uses io, alloc
+
+const parser = @import("tsegg/parser/parser")
+const ast = @import("tsegg/ast/ast_generated")
+const hand = @import("tsegg/ast/ast")
+const diag = @import("tsegg/ast/diagnostic")
+const parseoptions = @import("tsegg/ast/parseoptions")
+const scriptkind = @import("tsegg/core/scriptkind")
+const rooted_path = @import("tsegg/tspath/rooted_path")
+
+const RefCase = struct {
+    name: str
+    file_name: str
+    script_kind: scriptkind.ScriptKind
+    text: str
+}
+
+fn run_case(io: Io, a: Allocator, inout factory: ast.AstStore, inout diags: diag.DiagnosticStore, tc: RefCase) void {
+    io.print("=== ", tc.name)
+    const opts = parseoptions.SourceFileParseOptions{
+        .file_name = @as(rooted_path.RootedFilePath, tc.file_name),
+        .path_key = "",
+        .external_module_indicator_options = parseoptions.ExternalModuleIndicatorOptions{
+            .jsx = false,
+            .force = false,
+        },
+    }
+    const r = parser.parse_source_file(a, factory, diags, opts, tc.text, tc.script_kind)
+    factory = r.factory
+    diags = r.diags
+    const sf = factory.source_file(r.file)
+
+    var uline: Buf(u8) = .empty
+    defer a.free(uline)
+    a.append_str(&uline, "usesUriStyle=")
+    a.append_int(&uline, @as(i64, @as(i8, sf.uses_uri_style_node_core_modules)))
+    io.print(uline)
+
+    for (factory.node_list_nodes(sf.imports)) |imp| {
+        var line: Buf(u8) = .empty
+        defer a.free(line)
+        a.append_str(&line, "import ")
+        a.append_str(&line, factory.kind(imp).string(a))
+        a.append_str(&line, " [")
+        a.append_int(&line, factory.pos(imp))
+        a.append_str(&line, ",")
+        a.append_int(&line, factory.end(imp))
+        a.append_str(&line, "] |")
+        a.append_str(&line, hand.text(factory, a, imp))
+        a.append_str(&line, "|")
+        io.print(line)
+    }
+
+    for (factory.node_list_nodes(sf.module_augmentations)) |aug| {
+        var line: Buf(u8) = .empty
+        defer a.free(line)
+        a.append_str(&line, "augmentation ")
+        a.append_str(&line, factory.kind(aug).string(a))
+        a.append_str(&line, " [")
+        a.append_int(&line, factory.pos(aug))
+        a.append_str(&line, ",")
+        a.append_int(&line, factory.end(aug))
+        a.append_str(&line, "] |")
+        a.append_str(&line, hand.text(factory, a, aug))
+        a.append_str(&line, "|")
+        io.print(line)
+    }
+
+    for (factory.text_list(sf.ambient_module_names)) |name| {
+        io.print("ambient |", name, "|")
+    }
+}
+
+fn main(io: Io, a: Allocator) void {
+    var factory = ast.new_ast_store(a)
+    var diags = diag.new_diagnostic_store(a)
+
+    const cases = [_]RefCase{
+        RefCase{
+            .name = "static imports and re-exports",
+            .file_name = "/a.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import \"a\";\nimport x from \"b\";\nexport { x } from \"c\";\nexport * from \"d\";\nimport e = require(\"e\");\nimport q = A.B;\nexport { x };\nimport \"\";\n",
+        },
+        RefCase{
+            .name = "node core unprefixed",
+            .file_name = "/unprefixed.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import fs from \"fs\";\n",
+        },
+        RefCase{
+            .name = "node core prefixed",
+            .file_name = "/prefixed.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import fs from \"node:fs\";\n",
+        },
+        RefCase{
+            .name = "node core prefixed overrides unprefixed",
+            .file_name = "/override.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import path from \"path\";\nimport fs from \"node:fs\";\n",
+        },
+        RefCase{
+            .name = "node core unprefixed after prefixed",
+            .file_name = "/after.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import fs from \"node:fs\";\nimport path from \"path\";\n",
+        },
+        RefCase{
+            .name = "node core exclusively prefixed",
+            .file_name = "/excl.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import t from \"node:test\";\n",
+        },
+        RefCase{
+            .name = "node core exclusively prefixed then unprefixed",
+            .file_name = "/excl_unprefixed.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import t from \"node:test\";\nimport fs from \"fs\";\n",
+        },
+        RefCase{
+            .name = "node core in dts",
+            .file_name = "/core.d.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "import fs from \"node:fs\";\n",
+        },
+        RefCase{
+            .name = "ambient module and nested",
+            .file_name = "/ambient.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "declare module \"foo\" {\n  import a from \"bar\";\n  import b from \"./rel\";\n  declare module \"aug\" {}\n  declare module \"./rel-aug\" {}\n}\n",
+        },
+        RefCase{
+            .name = "external module augmentations",
+            .file_name = "/aug.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "export {};\ndeclare module \"foo\" {}\ndeclare module \"./local\" {}\ndeclare global { var x: number; }\n",
+        },
+        RefCase{
+            .name = "dts ambient module without declare",
+            .file_name = "/amb.d.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "module \"foo\" {\n  import a from \"bar\";\n}\n",
+        },
+        RefCase{
+            .name = "non-ambient module and namespace",
+            .file_name = "/non_amb.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "module \"foo\" {}\ndeclare namespace Foo {}\n",
+        },
+        RefCase{
+            .name = "dynamic imports and import types",
+            .file_name = "/dyn.ts",
+            .script_kind = scriptkind.SCRIPT_KIND_TS,
+            .text = "// import(\"comment\")\nconst s = \"import('str')\";\nconst a = import(\"dyn\");\nconst b = import(`tpl`);\nconst c = import(x);\nconst d = import(`a${1}`);\nconst e = import.defer(\"def\");\nconst f = import.source(\"src\");\nconst m = import.meta;\ntype T = import(\"ty\");\n",
+        },
+        RefCase{
+            .name = "js require and dynamic import",
+            .file_name = "/cjs.js",
+            .script_kind = scriptkind.SCRIPT_KIND_JS,
+            .text = "const a = require(\"cjs\");\nconst b = require(`tpl-cjs`);\nconst c = require(x);\nconst d = require(\"a\", \"b\");\nconst e = foo.require(\"no\");\nconst f = import(\"dyn-js\");\nconst m = import.meta;\n",
+        },
+    }
+
+    for (cases) |tc| {
+        run_case(io, a, &factory, &diags, tc)
+    }
+
+    factory.free(a)
+    diags.free(a)
+}

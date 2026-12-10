@@ -1,0 +1,59 @@
+=== static imports and re-exports
+usesUriStyle=0
+import KindStringLiteral [6,10] |a|
+import KindStringLiteral [25,29] |b|
+import KindStringLiteral [48,52] |c|
+import KindStringLiteral [67,71] |d|
+import KindStringLiteral [92,95] |e|
+=== node core unprefixed
+usesUriStyle=1
+import KindStringLiteral [14,19] |fs|
+=== node core prefixed
+usesUriStyle=2
+import KindStringLiteral [14,24] |node:fs|
+=== node core prefixed overrides unprefixed
+usesUriStyle=2
+import KindStringLiteral [16,23] |path|
+import KindStringLiteral [39,49] |node:fs|
+=== node core unprefixed after prefixed
+usesUriStyle=2
+import KindStringLiteral [14,24] |node:fs|
+import KindStringLiteral [42,49] |path|
+=== node core exclusively prefixed
+usesUriStyle=0
+import KindStringLiteral [13,25] |node:test|
+=== node core exclusively prefixed then unprefixed
+usesUriStyle=1
+import KindStringLiteral [13,25] |node:test|
+import KindStringLiteral [41,46] |fs|
+=== node core in dts
+usesUriStyle=0
+import KindStringLiteral [14,24] |node:fs|
+=== ambient module and nested
+usesUriStyle=0
+import KindStringLiteral [38,44] |bar|
+augmentation KindStringLiteral [87,93] |aug|
+ambient |foo|
+=== external module augmentations
+usesUriStyle=0
+augmentation KindStringLiteral [25,31] |foo|
+augmentation KindStringLiteral [49,59] |./local|
+augmentation KindIdentifier [70,77] |global|
+=== dts ambient module without declare
+usesUriStyle=0
+import KindStringLiteral [30,36] |bar|
+ambient |foo|
+=== non-ambient module and namespace
+usesUriStyle=0
+=== dynamic imports and import types
+usesUriStyle=0
+import KindStringLiteral [65,70] |dyn|
+import KindNoSubstitutionTemplateLiteral [90,95] |tpl|
+import KindStringLiteral [169,174] |def|
+import KindStringLiteral [201,206] |src|
+import KindStringLiteral [248,252] |ty|
+=== js require and dynamic import
+usesUriStyle=0
+import KindStringLiteral [18,23] |cjs|
+import KindNoSubstitutionTemplateLiteral [44,53] |tpl-cjs|
+import KindStringLiteral [153,161] |dyn-js|
