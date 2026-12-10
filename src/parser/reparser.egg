@@ -1,0 +1,1015 @@
+// Port of tsc/internal/parser/reparser.go: Parser methods of another file are
+// functions taking the parser (PORTING.md).
+
+uses alloc
+
+const k = @import("../ast/kind_generated.egg")
+const ast = @import("../ast/ast_generated.egg")
+const hand = @import("../ast/ast.egg")
+const ast_util = @import("../ast/utilities.egg")
+const nf = @import("../ast/nodeflags.egg")
+const tf = @import("../ast/tokenflags.egg")
+const core_text = @import("../core/text.egg")
+const m = @import("../diagnostics/diagnostics_generated.egg")
+const tokens = @import("../scanner/tokens.egg")
+const su = @import("../stringutil/util.egg")
+const parser = @import("parser.egg")
+
+fn finish_reparsed_node(inout p: parser.Parser, node: ast.NodeId, location_node: ast.NodeId) void {
+    p.factory.set_flags(node, p.context_flags | nf.NODE_FLAGS_REPARSED)
+    const loc = p.factory.loc(location_node)
+    p.factory.set_loc(node, loc.pos(), loc.end())
+    p.override_parent_in_immediate_children(node)
+}
+
+fn finish_mutated_node(inout p: parser.Parser, node: ast.NodeId) void {
+    p.override_parent_in_immediate_children(node)
+}
+
+// Deep-clone the given node and add the clone to the reparsed clone list.
+fn add_deep_clone_reparse(inout p: parser.Parser, node: ast.NodeId) ast.NodeId {
+    const clone = p.factory.deep_clone_reparse(p.a, node)
+    if (clone != ast.NODE_ID_NONE) {
+        p.a.push(&p.reparsed_clones, clone)
+    }
+    return clone
+}
+
+fn add_transformed_reparse(inout p: parser.Parser, new_node: ast.NodeId, old: ast.NodeId) ast.NodeId {
+    finish_reparsed_node(&p, new_node, old)
+    p.factory.set_flags(new_node, p.factory.flags(new_node) | nf.NODE_FLAGS_REPARSER_TRANSFORMED_LITERAL)
+    p.a.push(&p.reparsed_clones, new_node)
+    return new_node
+}
+
+fn check_non_identifier_name(inout p: parser.Parser, name: ast.NodeId) ast.NodeId {
+    // Handles the case of anonymous functions
+    if (name == ast.NODE_ID_NONE) {
+        return ast.NODE_ID_NONE
+    }
+    if (p.factory.is_identifier(name) and !tokens.is_valid_identifier(p.factory.identifier(name).text)) {
+        var err_loc = p.factory.loc(name)
+        if (err_loc.len() == 0) { // missing name, emit error on the character before the missing name node
+            err_loc = core_text.new_text_range(err_loc.pos() - 1, err_loc.pos())
+        }
+        _ = p.parse_error_at_range(err_loc, m.IDENTIFIER_EXPECTED, parser.NO_ARGS[0..])
+    }
+    return name
+}
+
+// Hosted tags find a host and add their children to the correct location under the host.
+// Unhosted tags add synthetic nodes to the reparse list.
+fn reparse_tags(inout p: parser.Parser, parent: ast.NodeId, js_doc: []ast.NodeId) void {
+    const last_idx = @len(js_doc) - 1
+    var ji: i64 = 0
+    while (ji < @len(js_doc)) {
+        const j = js_doc[ji]
+        const is_last = ji == last_idx
+        const tags = p.factory.jsdoc(j).tags
+        if (tags != ast.NODE_LIST_ID_NONE) {
+            const tn = p.factory.node_list_len(tags)
+            var ti: i64 = 0
+            while (ti < tn) {
+                const tag = p.factory.node_list_nodes(tags)[ti]
+                reparse_unhosted(&p, tag, parent, j)
+                if (is_last) {
+                    reparse_hosted(&p, tag, parent, j)
+                }
+                ti = ti + 1
+            }
+        }
+        ji = ji + 1
+    }
+}
+
+fn reparse_unhosted(inout p: parser.Parser, tag: ast.NodeId, parent: ast.NodeId, js_doc: ast.NodeId) void {
+    switch (p.factory.kind(tag)) {
+        k.KIND_JSDOC_TYPEDEF_TAG => {
+            const type_expression = hand.type_expression(p.factory, tag)
+            if (type_expression == ast.NODE_ID_NONE) {
+                return
+            }
+            const full_name = p.factory.name(tag)
+            const is_namespace = full_name != ast.NODE_ID_NONE and p.factory.is_module_declaration(full_name)
+            var modifiers: ast.NodeListId = ast.NODE_LIST_ID_NONE
+            if (is_namespace) {
+                modifiers = create_export_modifier(&p, tag)
+            }
+            const inner_name = get_innermost_name_of_jsdoc_namespace(p.factory, full_name)
+            const checked_name = check_non_identifier_name(&p, inner_name)
+            const cloned_name = add_deep_clone_reparse(&p, checked_name)
+            const type_alias = p.factory.new_js_type_alias_declaration(p.a, modifiers, cloned_name, ast.NODE_LIST_ID_NONE, ast.NODE_ID_NONE)
+            const type_params = gather_type_parameters(&p, js_doc, true)
+            p.factory.set_type_alias_declaration_type_parameters(type_alias, type_params)
+            var t: ast.NodeId = ast.NODE_ID_NONE
+            switch (p.factory.kind(type_expression)) {
+                k.KIND_JSDOC_TYPE_EXPRESSION => {
+                    const te_t = hand.type_(p.factory, type_expression)
+                    t = add_deep_clone_reparse(&p, te_t)
+                }
+                k.KIND_JSDOC_TYPE_LITERAL => {
+                    t = reparse_jsdoc_type_literal(&p, type_expression)
+                }
+                else => {
+                    @panic("typedef tag type expression should be a name reference or a type expression")
+                }
+            }
+            p.factory.set_type_alias_declaration_type(type_alias, t)
+            finish_reparsed_node(&p, type_alias, tag)
+            var single_doc: Buf(ast.NodeId) = .empty
+            p.a.push(&single_doc, js_doc)
+            p.a.push(&p.jsdoc_infos, parser.JSDocInfo{ .parent = type_alias, .js_docs = single_doc })
+            p.factory.set_flags(type_alias, p.factory.flags(type_alias) | nf.NODE_FLAGS_HAS_JSDOC)
+            const result = wrap_in_jsdoc_namespace(&p, full_name, type_alias, false)
+            p.a.push(&p.reparse_list, result)
+        }
+        k.KIND_JSDOC_CALLBACK_TAG => {
+            const type_expression = hand.type_expression(p.factory, tag)
+            if (type_expression == ast.NODE_ID_NONE) {
+                return
+            }
+            const full_name = p.factory.name(tag)
+            const is_namespace = full_name != ast.NODE_ID_NONE and p.factory.is_module_declaration(full_name)
+            var modifiers: ast.NodeListId = ast.NODE_LIST_ID_NONE
+            if (is_namespace) {
+                modifiers = create_export_modifier(&p, tag)
+            }
+            const function_type = reparse_jsdoc_signature(&p, type_expression, tag, js_doc, tag, ast.NODE_LIST_ID_NONE)
+            const inner_name = get_innermost_name_of_jsdoc_namespace(p.factory, full_name)
+            const cloned_name = add_deep_clone_reparse(&p, inner_name)
+            const type_alias = p.factory.new_js_type_alias_declaration(p.a, modifiers, cloned_name, ast.NODE_LIST_ID_NONE, function_type)
+            const type_params = gather_type_parameters(&p, js_doc, true)
+            p.factory.set_type_alias_declaration_type_parameters(type_alias, type_params)
+            finish_reparsed_node(&p, type_alias, tag)
+            var single_doc: Buf(ast.NodeId) = .empty
+            p.a.push(&single_doc, js_doc)
+            p.a.push(&p.jsdoc_infos, parser.JSDocInfo{ .parent = type_alias, .js_docs = single_doc })
+            p.factory.set_flags(type_alias, p.factory.flags(type_alias) | nf.NODE_FLAGS_HAS_JSDOC)
+            const result = wrap_in_jsdoc_namespace(&p, full_name, type_alias, false)
+            p.a.push(&p.reparse_list, result)
+        }
+        k.KIND_JSDOC_IMPORT_TAG => {
+            const import_tag = p.factory.jsdoc_import_tag(tag)
+            if (import_tag.import_clause == ast.NODE_ID_NONE) {
+                return
+            }
+            const import_clause = add_deep_clone_reparse(&p, import_tag.import_clause)
+            p.factory.set_import_clause_phase_modifier(import_clause, k.KIND_TYPE_KEYWORD)
+            const cloned_mods = p.factory.deep_clone_reparse_modifiers(p.a, p.factory.modifiers(tag))
+            const cloned_spec = add_deep_clone_reparse(&p, import_tag.module_specifier)
+            const cloned_attrs = add_deep_clone_reparse(&p, import_tag.attributes)
+            const import_declaration = p.factory.new_js_import_declaration(
+                p.a,
+                cloned_mods,
+                import_clause,
+                cloned_spec,
+                cloned_attrs,
+            )
+            finish_reparsed_node(&p, import_declaration, tag)
+            p.a.push(&p.reparse_list, import_declaration)
+        }
+        k.KIND_JSDOC_OVERLOAD_TAG => {
+            // Create overload signatures only for function, method, and constructor declarations outside object literals
+            if ((p.factory.is_function_declaration(parent) or p.factory.is_method_declaration(parent) or p.factory.is_constructor_declaration(parent)) and p.parsing_contexts & (@as(parser.ParsingContexts, 1) << @as(parser.ParsingContexts, parser.PC_OBJECT_LITERAL_MEMBERS)) == 0) {
+                const te = p.factory.jsdoc_overload_tag(tag).type_expression
+                const mods = p.factory.modifiers(parent)
+                const sig = reparse_jsdoc_signature(&p, te, parent, js_doc, tag, mods)
+                p.a.push(&p.reparse_list, sig)
+            }
+        }
+        else => {}
+    }
+}
+
+fn reparse_jsdoc_signature(inout p: parser.Parser, js_signature: ast.NodeId, fun: ast.NodeId, js_doc: ast.NodeId, tag: ast.NodeId, modifiers: ast.NodeListId) ast.NodeId {
+    var signature: ast.NodeId = ast.NODE_ID_NONE
+    const cloned_modifiers = p.factory.deep_clone_reparse_modifiers(p.a, modifiers)
+    switch (p.factory.kind(fun)) {
+        k.KIND_FUNCTION_DECLARATION => {
+            const fname = p.factory.name(fun)
+            const checked = check_non_identifier_name(&p, fname)
+            const cloned_name = p.factory.deep_clone_reparse(p.a, checked)
+            signature = p.factory.new_function_declaration(p.a, cloned_modifiers, ast.NODE_ID_NONE, cloned_name, ast.NODE_LIST_ID_NONE, ast.NODE_LIST_ID_NONE, ast.NODE_ID_NONE, ast.NODE_ID_NONE, ast.NODE_ID_NONE)
+        }
+        k.KIND_METHOD_DECLARATION => {
+            const mname = p.factory.name(fun)
+            const checked = check_non_identifier_name(&p, mname)
+            const cloned_name = p.factory.deep_clone_reparse(p.a, checked)
+            signature = p.factory.new_method_declaration(p.a, cloned_modifiers, ast.NODE_ID_NONE, cloned_name, ast.NODE_ID_NONE, ast.NODE_LIST_ID_NONE, ast.NODE_LIST_ID_NONE, ast.NODE_ID_NONE, ast.NODE_ID_NONE, ast.NODE_ID_NONE)
+        }
+        k.KIND_CONSTRUCTOR => {
+            signature = p.factory.new_constructor_declaration(p.a, cloned_modifiers, ast.NODE_LIST_ID_NONE, ast.NODE_LIST_ID_NONE, ast.NODE_ID_NONE, ast.NODE_ID_NONE, ast.NODE_ID_NONE)
+        }
+        k.KIND_JSDOC_CALLBACK_TAG => {
+            const any_kw = p.factory.new_keyword_type_node(p.a, k.KIND_ANY_KEYWORD)
+            signature = p.factory.new_function_type_node(p.a, ast.NODE_LIST_ID_NONE, ast.NODE_LIST_ID_NONE, any_kw)
+        }
+        else => {
+            @panic("Unexpected kind in reparseJSDocSignature")
+        }
+    }
+
+    if (p.factory.kind(tag) != k.KIND_JSDOC_CALLBACK_TAG) {
+        const tps = gather_type_parameters(&p, js_doc, false)
+        hand.set_type_parameters(&p.factory, signature, tps)
+    }
+    var parameters: Buf(ast.NodeId) = .empty
+    defer p.a.free(parameters)
+    const sig_params_list = hand.parameter_list(p.factory, js_signature)
+    const num_params = p.factory.node_list_len(sig_params_list)
+    var pi: i64 = 0
+    while (pi < num_params) {
+        const param = p.factory.node_list_nodes(sig_params_list)[pi]
+        var parameter: ast.NodeId = ast.NODE_ID_NONE
+        const pk = p.factory.kind(param)
+        if (pk == k.KIND_JSDOC_THIS_TAG) {
+            const this_tag = p.factory.jsdoc_this_tag(param)
+            const this_ident = p.factory.new_identifier(p.a, "this")
+            const ploc = p.factory.loc(param)
+            p.factory.set_loc(this_ident, ploc.pos(), ploc.end())
+            p.factory.set_flags(this_ident, p.context_flags | nf.NODE_FLAGS_REPARSED)
+            parameter = p.factory.new_parameter_declaration(p.a, ast.NODE_LIST_ID_NONE, ast.NODE_ID_NONE, this_ident, ast.NODE_ID_NONE, ast.NODE_ID_NONE, ast.NODE_ID_NONE)
+            if (this_tag.type_expression != ast.NODE_ID_NONE) {
+                const this_t = hand.type_(p.factory, this_tag.type_expression)
+                const cloned_t = add_deep_clone_reparse(&p, this_t)
+                p.factory.set_parameter_declaration_type(parameter, cloned_t)
+            }
+        } else if (pk == k.KIND_JSDOC_PARAMETER_TAG or pk == k.KIND_JSDOC_PROPERTY_TAG) {
+            const jsparam = p.factory.jsdoc_parameter_or_property_tag(param)
+            // Skip sub-property parameters (e.g., @param x.y) - these have QualifiedNames
+            // and describe properties of a parent parameter, not standalone parameters.
+            if (p.factory.is_qualified_name(jsparam.name)) {
+                pi = pi + 1
+                continue
+            }
+            var dot_dot_dot_token: ast.NodeId = ast.NODE_ID_NONE
+            var param_type: ast.NodeId = ast.NODE_ID_NONE
+
+            if (jsparam.type_expression != ast.NODE_ID_NONE) {
+                const te_type = hand.type_(p.factory, jsparam.type_expression)
+                if (p.factory.kind(te_type) == k.KIND_JSDOC_VARIADIC_TYPE) {
+                    dot_dot_dot_token = p.factory.new_token(p.a, k.KIND_DOT_DOT_DOT_TOKEN)
+                    const ploc = p.factory.loc(param)
+                    p.factory.set_loc(dot_dot_dot_token, ploc.pos(), ploc.end())
+                    p.factory.set_flags(dot_dot_dot_token, p.context_flags | nf.NODE_FLAGS_REPARSED)
+
+                    const variadic_type = p.factory.jsdoc_variadic_type(te_type)
+                    param_type = reparse_jsdoc_type_literal(&p, variadic_type.type_)
+                } else {
+                    param_type = reparse_jsdoc_type_literal(&p, te_type)
+                }
+            }
+            var name = jsparam.name
+            if (p.factory.is_identifier(name) and !tokens.is_valid_identifier(p.factory.identifier(name).text)) {
+                // drop invalid chars for _, if empty, write _0, etc., so we have a valid param name to emit later
+                const raw = p.factory.identifier(name).text
+                var result: Buf(u8) = .empty
+                defer p.a.free(result)
+                var ri: i64 = 0
+                while (ri < @len(raw)) {
+                    const d = su.decode_rune(raw[ri..])
+                    if (ri == 0) {
+                        if (!tokens.is_identifier_start(d.r)) {
+                            p.a.append_str(&result, "_")
+                        } else {
+                            su.append_utf8_rune(p.a, &result, d.r)
+                        }
+                    } else if (!tokens.is_identifier_part(d.r)) {
+                        p.a.append_str(&result, "_")
+                    } else {
+                        su.append_utf8_rune(p.a, &result, d.r)
+                    }
+                    ri = ri + d.size
+                }
+                if (@len(result) == 0) {
+                    p.a.append_str(&result, "_")
+                    p.a.append_int(&result, pi)
+                }
+                const new_ident = p.factory.new_identifier(p.a, p.a.leak(result))
+                name = add_transformed_reparse(&p, new_ident, name)
+            } else {
+                name = add_deep_clone_reparse(&p, name)
+            }
+            const question = make_question_if_optional(&p, param)
+            parameter = p.factory.new_parameter_declaration(p.a, ast.NODE_LIST_ID_NONE, dot_dot_dot_token, name, question, param_type, ast.NODE_ID_NONE)
+        }
+        finish_reparsed_node(&p, parameter, param)
+        p.a.push(&parameters, parameter)
+        reparse_jsdoc_comment(&p, parameter, param)
+        pi = pi + 1
+    }
+    const new_params_list = p.new_node_list(p.factory.node_list_loc(sig_params_list), parameters[0..])
+    hand.set_parameters(&p.factory, signature, new_params_list)
+
+    const sig_type = hand.type_(p.factory, js_signature)
+    if (sig_type != ast.NODE_ID_NONE and hand.type_expression(p.factory, sig_type) != ast.NODE_ID_NONE) {
+        const ret_t = hand.type_(p.factory, hand.type_expression(p.factory, sig_type))
+        const cloned_ret = add_deep_clone_reparse(&p, ret_t)
+        hand.set_type(&p.factory, signature, cloned_ret)
+    }
+    var loc_node = js_signature
+    if (p.factory.kind(tag) == k.KIND_JSDOC_OVERLOAD_TAG) {
+        loc_node = hand.tag_name(p.factory, p.a, tag)
+    }
+    finish_reparsed_node(&p, signature, loc_node)
+    return signature
+}
+
+fn reparse_jsdoc_type_literal(inout p: parser.Parser, t_: ast.NodeId) ast.NodeId {
+    if (t_ == ast.NODE_ID_NONE) {
+        return ast.NODE_ID_NONE
+    }
+    var t = t_
+    if (p.factory.kind(t) == k.KIND_JSDOC_TYPE_LITERAL) {
+        const orig_t = t
+        const jstypeliteral = p.factory.jsdoc_type_literal(t)
+        const is_array_type = jstypeliteral.is_array_type
+        const prop_tags_list = jstypeliteral.jsdoc_property_tags
+        const prop_count = p.factory.node_list_len(prop_tags_list)
+        var properties: Buf(ast.NodeId) = .empty
+        defer p.a.free(properties)
+        var i: i64 = 0
+        while (i < prop_count) {
+            const prop = p.factory.node_list_nodes(prop_tags_list)[i]
+            const pk = p.factory.kind(prop)
+            if (pk != k.KIND_JSDOC_PROPERTY_TAG and pk != k.KIND_JSDOC_PARAMETER_TAG) {
+                i = i + 1
+                continue
+            }
+            const jsprop = p.factory.jsdoc_parameter_or_property_tag(prop)
+            var name = p.factory.name(prop)
+            if (p.factory.kind(name) == k.KIND_QUALIFIED_NAME) {
+                name = p.factory.qualified_name(name).right
+            }
+            if (p.factory.is_identifier(name) and !tokens.is_valid_identifier(p.factory.identifier(name).text)) {
+                const str_lit = p.factory.new_string_literal(p.a, p.factory.identifier(name).text, tf.TOKEN_FLAGS_NONE)
+                name = add_transformed_reparse(&p, str_lit, name)
+            } else {
+                name = add_deep_clone_reparse(&p, name)
+            }
+            const question = make_question_if_optional(&p, prop)
+            const property = p.factory.new_property_signature_declaration(p.a, ast.NODE_LIST_ID_NONE, name, question, ast.NODE_ID_NONE, ast.NODE_ID_NONE)
+            if (jsprop.type_expression != ast.NODE_ID_NONE) {
+                const prop_t = hand.type_(p.factory, jsprop.type_expression)
+                const reparsed_t = reparse_jsdoc_type_literal(&p, prop_t)
+                p.factory.set_property_signature_declaration_type(property, reparsed_t)
+            }
+            finish_reparsed_node(&p, property, prop)
+            p.a.push(&properties, property)
+            reparse_jsdoc_comment(&p, property, prop)
+            i = i + 1
+        }
+        const members = p.new_node_list(p.factory.loc(orig_t), properties[0..])
+        t = p.factory.new_type_literal_node(p.a, members)
+        if (is_array_type) {
+            finish_reparsed_node(&p, t, orig_t)
+            t = p.factory.new_array_type_node(p.a, t)
+        }
+        finish_reparsed_node(&p, t, orig_t)
+        return t
+    }
+    return add_deep_clone_reparse(&p, t)
+}
+
+fn reparse_jsdoc_comment(inout p: parser.Parser, node: ast.NodeId, tag: ast.NodeId) void {
+    const comment = hand.comment_list(p.factory, tag)
+    if (comment != ast.NODE_LIST_ID_NONE) {
+        const n = p.factory.node_list_len(comment)
+        var cloned_items: Buf(ast.NodeId) = .empty
+        defer p.a.free(cloned_items)
+        var i: i64 = 0
+        while (i < n) {
+            const c = p.factory.node_list_nodes(comment)[i]
+            p.a.push(&cloned_items, p.factory.deep_clone_reparse(p.a, c))
+            i = i + 1
+        }
+        const new_comment = p.factory.new_node_list(p.a, cloned_items[0..])
+        p.factory.set_node_list_loc(new_comment, p.factory.node_list_loc(comment))
+        const prop_jsdoc = p.factory.new_jsdoc(p.a, new_comment, ast.NODE_LIST_ID_NONE)
+        finish_reparsed_node(&p, prop_jsdoc, tag)
+        p.factory.set_parent(prop_jsdoc, node)
+        var single_doc: Buf(ast.NodeId) = .empty
+        p.a.push(&single_doc, prop_jsdoc)
+        p.a.push(&p.jsdoc_infos, parser.JSDocInfo{ .parent = node, .js_docs = single_doc })
+        p.factory.set_flags(node, p.factory.flags(node) | nf.NODE_FLAGS_HAS_JSDOC)
+    }
+}
+
+fn gather_type_parameters(inout p: parser.Parser, j: ast.NodeId, typedef_or_callback: bool) ast.NodeListId {
+    var type_parameters: Buf(ast.NodeId) = .empty
+    defer p.a.free(type_parameters)
+    var pos: i64 = -1
+    var end_pos: i64 = -1
+    var first_template = true
+    const tags = p.factory.jsdoc(j).tags
+    const tn = p.factory.node_list_len(tags)
+    var ti: i64 = 0
+    while (ti < tn) {
+        const tag = p.factory.node_list_nodes(tags)[ti]
+        // When a JSDoc comment contains an `@typedef` or `@callback` tag, `@template` type parameter
+        // declarations apply to the type being defined.
+        if (!typedef_or_callback and (p.factory.is_jsdoc_typedef_tag(tag) or p.factory.is_jsdoc_callback_tag(tag))) {
+            return ast.NODE_LIST_ID_NONE
+        }
+        if (!p.factory.is_jsdoc_template_tag(tag)) {
+            ti = ti + 1
+            continue
+        }
+        if (first_template) {
+            pos = p.factory.pos(tag)
+            first_template = false
+        }
+        end_pos = p.factory.end(tag)
+        const constraint = p.factory.jsdoc_template_tag(tag).constraint
+        const tp_list = hand.type_parameter_list(p.factory, tag)
+        const tpn = p.factory.node_list_len(tp_list)
+        var first_type_parameter = true
+        var tpi: i64 = 0
+        while (tpi < tpn) {
+            const tp = p.factory.node_list_nodes(tp_list)[tpi]
+            var reparse: ast.NodeId = ast.NODE_ID_NONE
+            if (constraint != ast.NODE_ID_NONE and first_type_parameter) {
+                const cloned_mods = p.factory.deep_clone_reparse_modifiers(p.a, p.factory.modifiers(tp))
+                const tp_name = p.factory.name(tp)
+                const checked_name = check_non_identifier_name(&p, tp_name)
+                const cloned_name = add_deep_clone_reparse(&p, checked_name)
+                const c_type = hand.type_(p.factory, constraint)
+                const cloned_constraint = add_deep_clone_reparse(&p, c_type)
+                const d_type = p.factory.type_parameter_declaration(tp).default_type
+                const cloned_default = add_deep_clone_reparse(&p, d_type)
+                reparse = p.factory.new_type_parameter_declaration(
+                    p.a,
+                    cloned_mods,
+                    cloned_name,
+                    cloned_constraint,
+                    ast.NODE_ID_NONE,
+                    cloned_default,
+                )
+                finish_reparsed_node(&p, reparse, tp)
+            } else {
+                reparse = add_deep_clone_reparse(&p, tp)
+            }
+            p.a.push(&type_parameters, reparse)
+            first_type_parameter = false
+            tpi = tpi + 1
+        }
+        ti = ti + 1
+    }
+    if (@len(type_parameters) == 0) {
+        return ast.NODE_LIST_ID_NONE
+    } else {
+        return p.new_node_list(core_text.new_text_range(pos, end_pos), type_parameters[0..])
+    }
+}
+
+fn reparse_hosted(inout p: parser.Parser, tag: ast.NodeId, parent_: ast.NodeId, js_doc: ast.NodeId) void {
+    var parent = parent_
+    switch (p.factory.kind(tag)) {
+        k.KIND_JSDOC_TYPE_TAG => {
+            switch (p.factory.kind(parent)) {
+                k.KIND_VARIABLE_STATEMENT => {
+                    const decl_list = p.factory.variable_statement(parent).declaration_list
+                    if (decl_list != ast.NODE_ID_NONE) {
+                        const decls = p.factory.variable_declaration_list(decl_list).declarations
+                        const dn = p.factory.node_list_len(decls)
+                        var di: i64 = 0
+                        while (di < dn) {
+                            const declaration = p.factory.node_list_nodes(decls)[di]
+                            const te = hand.type_expression(p.factory, tag)
+                            if (hand.type_(p.factory, declaration) == ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                                const te_t = hand.type_(p.factory, te)
+                                const cloned = add_deep_clone_reparse(&p, te_t)
+                                hand.set_type(&p.factory, declaration, cloned)
+                                finish_mutated_node(&p, declaration)
+                                return
+                            }
+                            di = di + 1
+                        }
+                    }
+                }
+                k.KIND_VARIABLE_DECLARATION, k.KIND_EXPORT_ASSIGNMENT, k.KIND_PROPERTY_DECLARATION, k.KIND_PROPERTY_ASSIGNMENT, k.KIND_SHORTHAND_PROPERTY_ASSIGNMENT, k.KIND_GET_ACCESSOR => {
+                    const te = hand.type_expression(p.factory, tag)
+                    if (hand.type_(p.factory, parent) == ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                        const te_t = hand.type_(p.factory, te)
+                        const cloned = add_deep_clone_reparse(&p, te_t)
+                        hand.set_type(&p.factory, parent, cloned)
+                        finish_mutated_node(&p, parent)
+                        return
+                    }
+                }
+                k.KIND_PARAMETER => {
+                    const te = hand.type_expression(p.factory, tag)
+                    if (hand.type_(p.factory, parent) == ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                        const te_t = hand.type_(p.factory, te)
+                        const reparsed = reparse_jsdoc_type_literal(&p, te_t)
+                        hand.set_type(&p.factory, parent, reparsed)
+                        finish_mutated_node(&p, parent)
+                        return
+                    }
+                }
+                k.KIND_EXPRESSION_STATEMENT => {
+                    const expr = hand.expression(p.factory, p.a, parent)
+                    if (p.factory.kind(expr) == k.KIND_BINARY_EXPRESSION) {
+                        const te = hand.type_expression(p.factory, tag)
+                        if (ast_util.get_assignment_declaration_kind(p.factory, p.a, expr) != ast_util.JS_DECLARATION_KIND_NONE and te != ast.NODE_ID_NONE) {
+                            const te_t = hand.type_(p.factory, te)
+                            const cloned = add_deep_clone_reparse(&p, te_t)
+                            hand.set_type(&p.factory, expr, cloned)
+                            finish_mutated_node(&p, expr)
+                            return
+                        }
+                    }
+                }
+                k.KIND_RETURN_STATEMENT, k.KIND_PARENTHESIZED_EXPRESSION => {
+                    const expr = hand.expression(p.factory, p.a, parent)
+                    const te = hand.type_expression(p.factory, tag)
+                    if (expr != ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                        const te_t = hand.type_(p.factory, te)
+                        const cloned = add_deep_clone_reparse(&p, te_t)
+                        const cast = make_new_cast(&p, cloned, expr, true)
+                        hand.set_expression(&p.factory, parent, cast)
+                        finish_mutated_node(&p, parent)
+                        return
+                    }
+                }
+                else => {}
+            }
+            const fun = get_function_like_host(p.factory, p.a, parent)
+            if (fun != ast.NODE_ID_NONE) {
+                var no_typed_params = true
+                for (hand.parameters(p.factory, fun)) |param| {
+                    if (hand.type_(p.factory, param) != ast.NODE_ID_NONE) {
+                        no_typed_params = false
+                        break
+                    }
+                }
+                const te = hand.type_expression(p.factory, tag)
+                if (hand.type_parameter_list(p.factory, fun) == ast.NODE_LIST_ID_NONE and hand.type_(p.factory, fun) == ast.NODE_ID_NONE and no_typed_params and te != ast.NODE_ID_NONE) {
+                    const te_t = hand.type_(p.factory, te)
+                    const cloned = add_deep_clone_reparse(&p, te_t)
+                    hand.set_full_signature(&p.factory, fun, cloned)
+                    finish_mutated_node(&p, fun)
+                }
+            }
+        }
+        k.KIND_JSDOC_SATISFIES_TAG => {
+            switch (p.factory.kind(parent)) {
+                k.KIND_VARIABLE_STATEMENT => {
+                    const decl_list = p.factory.variable_statement(parent).declaration_list
+                    if (decl_list != ast.NODE_ID_NONE) {
+                        const decls = p.factory.variable_declaration_list(decl_list).declarations
+                        const dn = p.factory.node_list_len(decls)
+                        var di: i64 = 0
+                        while (di < dn) {
+                            const declaration = p.factory.node_list_nodes(decls)[di]
+                            const init = hand.initializer(p.factory, declaration)
+                            const te = hand.type_expression(p.factory, tag)
+                            if (init != ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                                const te_t = hand.type_(p.factory, te)
+                                const cloned = add_deep_clone_reparse(&p, te_t)
+                                const cast = make_new_cast(&p, cloned, init, false)
+                                hand.set_initializer(&p.factory, declaration, cast)
+                                finish_mutated_node(&p, declaration)
+                                break
+                            }
+                            di = di + 1
+                        }
+                    }
+                }
+                k.KIND_VARIABLE_DECLARATION, k.KIND_PROPERTY_DECLARATION, k.KIND_PROPERTY_ASSIGNMENT => {
+                    const init = hand.initializer(p.factory, parent)
+                    const te = hand.type_expression(p.factory, tag)
+                    if (init != ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                        const te_t = hand.type_(p.factory, te)
+                        const cloned = add_deep_clone_reparse(&p, te_t)
+                        const cast = make_new_cast(&p, cloned, init, false)
+                        hand.set_initializer(&p.factory, parent, cast)
+                        finish_mutated_node(&p, parent)
+                    }
+                }
+                k.KIND_SHORTHAND_PROPERTY_ASSIGNMENT => {
+                    const shorthand = p.factory.shorthand_property_assignment(parent)
+                    const te = p.factory.jsdoc_satisfies_tag(tag).type_expression
+                    if (shorthand.object_assignment_initializer != ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                        const te_t = hand.type_(p.factory, te)
+                        const cloned = add_deep_clone_reparse(&p, te_t)
+                        const cast = make_new_cast(&p, cloned, shorthand.object_assignment_initializer, false)
+                        p.factory.set_shorthand_property_assignment_object_assignment_initializer(parent, cast)
+                        finish_mutated_node(&p, parent)
+                    }
+                }
+                k.KIND_RETURN_STATEMENT, k.KIND_PARENTHESIZED_EXPRESSION, k.KIND_EXPORT_ASSIGNMENT => {
+                    const expr = hand.expression(p.factory, p.a, parent)
+                    const te = hand.type_expression(p.factory, tag)
+                    if (expr != ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                        const te_t = hand.type_(p.factory, te)
+                        const cloned = add_deep_clone_reparse(&p, te_t)
+                        const cast = make_new_cast(&p, cloned, expr, false)
+                        hand.set_expression(&p.factory, parent, cast)
+                        finish_mutated_node(&p, parent)
+                    }
+                }
+                k.KIND_EXPRESSION_STATEMENT => {
+                    const expr = hand.expression(p.factory, p.a, parent)
+                    if (p.factory.kind(expr) == k.KIND_BINARY_EXPRESSION) {
+                        const te = hand.type_expression(p.factory, tag)
+                        if (ast_util.get_assignment_declaration_kind(p.factory, p.a, expr) != ast_util.JS_DECLARATION_KIND_NONE and te != ast.NODE_ID_NONE) {
+                            const te_t = hand.type_(p.factory, te)
+                            const cloned = add_deep_clone_reparse(&p, te_t)
+                            const bin_right = p.factory.binary_expression(expr).right
+                            const cast = make_new_cast(&p, cloned, bin_right, false)
+                            p.factory.set_binary_expression_right(expr, cast)
+                            finish_mutated_node(&p, expr)
+                        }
+                    }
+                }
+                else => {}
+            }
+        }
+        k.KIND_JSDOC_TEMPLATE_TAG => {
+            const fun = get_function_like_host(p.factory, p.a, parent)
+            if (fun != ast.NODE_ID_NONE) {
+                if (hand.type_parameter_list(p.factory, fun) == ast.NODE_LIST_ID_NONE and hand.full_signature(p.factory, fun) == ast.NODE_ID_NONE) {
+                    const tps = gather_type_parameters(&p, js_doc, false)
+                    hand.set_type_parameters(&p.factory, fun, tps)
+                    finish_mutated_node(&p, fun)
+                }
+            } else if (p.factory.kind(parent) == k.KIND_CLASS_DECLARATION) {
+                if (p.factory.class_declaration(parent).type_parameters == ast.NODE_LIST_ID_NONE) {
+                    const tps = gather_type_parameters(&p, js_doc, false)
+                    p.factory.set_class_declaration_type_parameters(parent, tps)
+                    finish_mutated_node(&p, parent)
+                }
+            } else if (p.factory.kind(parent) == k.KIND_CLASS_EXPRESSION) {
+                if (p.factory.class_expression(parent).type_parameters == ast.NODE_LIST_ID_NONE) {
+                    const tps = gather_type_parameters(&p, js_doc, false)
+                    p.factory.set_class_expression_type_parameters(parent, tps)
+                    finish_mutated_node(&p, parent)
+                }
+            }
+        }
+        k.KIND_JSDOC_PARAMETER_TAG => {
+            const fun = get_function_like_host(p.factory, p.a, parent)
+            if (fun != ast.NODE_ID_NONE and hand.full_signature(p.factory, fun) == ast.NODE_ID_NONE) {
+                const param = find_matching_parameter(p.factory, p.a, fun, tag, js_doc)
+                if (param != ast.NODE_ID_NONE) {
+                    const parameter_tag = p.factory.jsdoc_parameter_or_property_tag(tag)
+                    if (p.factory.parameter_declaration(param).type_ == ast.NODE_ID_NONE and parameter_tag.type_expression != ast.NODE_ID_NONE) {
+                        const pt = hand.type_(p.factory, parameter_tag.type_expression)
+                        const reparsed = reparse_jsdoc_type_literal(&p, pt)
+                        p.factory.set_parameter_declaration_type(param, reparsed)
+                    }
+                    if (p.factory.parameter_declaration(param).question_token == ast.NODE_ID_NONE) {
+                        const question = make_question_if_optional(&p, tag)
+                        if (question != ast.NODE_ID_NONE) {
+                            p.factory.set_parameter_declaration_question_token(param, question)
+                        }
+                    }
+                    finish_mutated_node(&p, param)
+                }
+            }
+        }
+        k.KIND_JSDOC_THIS_TAG => {
+            const fun = get_function_like_host(p.factory, p.a, parent)
+            if (fun != ast.NODE_ID_NONE) {
+                const params_list = hand.parameter_list(p.factory, fun)
+                const n = p.factory.node_list_len(params_list)
+                var need_this = n == 0
+                if (!need_this) {
+                    const first_name = p.factory.name(p.factory.node_list_nodes(params_list)[0])
+                    need_this = p.factory.kind(first_name) != k.KIND_THIS_KEYWORD and !ast_util.is_this_identifier(p.factory, first_name)
+                }
+                if (need_this) {
+                    const this_ident = p.factory.new_identifier(p.a, "this")
+                    const this_param = p.factory.new_parameter_declaration(
+                        p.a,
+                        ast.NODE_LIST_ID_NONE,
+                        ast.NODE_ID_NONE,
+                        this_ident,
+                        ast.NODE_ID_NONE,
+                        ast.NODE_ID_NONE,
+                        ast.NODE_ID_NONE,
+                    )
+                    const this_te = p.factory.jsdoc_this_tag(tag).type_expression
+                    if (this_te != ast.NODE_ID_NONE) {
+                        const this_t = hand.type_(p.factory, this_te)
+                        const cloned = add_deep_clone_reparse(&p, this_t)
+                        p.factory.set_parameter_declaration_type(this_param, cloned)
+                    }
+                    const tn = hand.tag_name(p.factory, p.a, tag)
+                    finish_reparsed_node(&p, this_param, tn)
+
+                    var new_params: Buf(ast.NodeId) = .empty
+                    defer p.a.free(new_params)
+                    p.a.push(&new_params, this_param)
+                    var i: i64 = 0
+                    while (i < n) {
+                        p.a.push(&new_params, p.factory.node_list_nodes(params_list)[i])
+                        i = i + 1
+                    }
+
+                    const new_list = p.new_node_list(p.factory.node_list_loc(params_list), new_params[0..])
+                    hand.set_parameters(&p.factory, fun, new_list)
+                    finish_mutated_node(&p, fun)
+                }
+            }
+        }
+        k.KIND_JSDOC_RETURN_TAG => {
+            const fun = get_function_like_host(p.factory, p.a, parent)
+            if (fun != ast.NODE_ID_NONE and hand.full_signature(p.factory, fun) == ast.NODE_ID_NONE) {
+                const te = hand.type_expression(p.factory, tag)
+                if (hand.type_(p.factory, fun) == ast.NODE_ID_NONE and te != ast.NODE_ID_NONE) {
+                    const te_t = hand.type_(p.factory, te)
+                    const cloned = add_deep_clone_reparse(&p, te_t)
+                    hand.set_type(&p.factory, fun, cloned)
+                    finish_mutated_node(&p, fun)
+                }
+            }
+        }
+        k.KIND_JSDOC_READONLY_TAG, k.KIND_JSDOC_PRIVATE_TAG, k.KIND_JSDOC_PUBLIC_TAG, k.KIND_JSDOC_PROTECTED_TAG, k.KIND_JSDOC_OVERRIDE_TAG => {
+            if (p.factory.kind(parent) == k.KIND_EXPRESSION_STATEMENT) {
+                parent = hand.expression(p.factory, p.a, parent)
+            }
+            const pk = p.factory.kind(parent)
+            if (pk == k.KIND_METHOD_DECLARATION or pk == k.KIND_GET_ACCESSOR or pk == k.KIND_SET_ACCESSOR) {
+                // In object literals these aren't class-like members, so JSDoc modifiers like @override
+                // or @readonly aren't real modifiers there; reparsing them produces spurious grammar errors (#4437).
+                if (p.parsing_contexts & (@as(parser.ParsingContexts, 1) << @as(parser.ParsingContexts, parser.PC_OBJECT_LITERAL_MEMBERS)) != 0) {
+                    return
+                }
+            }
+            if (pk == k.KIND_METHOD_DECLARATION or pk == k.KIND_GET_ACCESSOR or pk == k.KIND_SET_ACCESSOR or pk == k.KIND_PROPERTY_DECLARATION or pk == k.KIND_CONSTRUCTOR or pk == k.KIND_BINARY_EXPRESSION) {
+                var keyword: k.Kind = k.KIND_UNKNOWN
+                switch (p.factory.kind(tag)) {
+                    k.KIND_JSDOC_READONLY_TAG => {
+                        keyword = k.KIND_READONLY_KEYWORD
+                    }
+                    k.KIND_JSDOC_PRIVATE_TAG => {
+                        keyword = k.KIND_PRIVATE_KEYWORD
+                    }
+                    k.KIND_JSDOC_PUBLIC_TAG => {
+                        keyword = k.KIND_PUBLIC_KEYWORD
+                    }
+                    k.KIND_JSDOC_PROTECTED_TAG => {
+                        keyword = k.KIND_PROTECTED_KEYWORD
+                    }
+                    k.KIND_JSDOC_OVERRIDE_TAG => {
+                        keyword = k.KIND_OVERRIDE_KEYWORD
+                    }
+                    else => {}
+                }
+                const modifier = hand.new_modifier(&p.factory, p.a, keyword)
+                const tloc = p.factory.loc(tag)
+                p.factory.set_loc(modifier, tloc.pos(), tloc.end())
+                p.factory.set_flags(modifier, p.context_flags | nf.NODE_FLAGS_REPARSED)
+                var nodes: Buf(ast.NodeId) = .empty
+                defer p.a.free(nodes)
+                const existing_mods = p.factory.modifiers(parent)
+                var loc = p.factory.loc(tag)
+                if (existing_mods != ast.NODE_LIST_ID_NONE) {
+                    for (p.factory.node_list_nodes(existing_mods)) |n| {
+                        p.a.push(&nodes, n)
+                    }
+                    loc = p.factory.node_list_loc(existing_mods)
+                }
+                p.a.push(&nodes, modifier)
+                const mod_list = p.new_modifier_list(loc, nodes[0..])
+                p.factory.set_modifiers(parent, mod_list)
+                finish_mutated_node(&p, parent)
+            }
+        }
+        k.KIND_JSDOC_IMPLEMENTS_TAG => {
+            if (is_class_like(p.factory, parent)) {
+                const class_name = p.factory.jsdoc_implements_tag(tag).class_name
+                const hclauses = hand.heritage_clauses(p.factory, parent)
+                if (hclauses != ast.NODE_LIST_ID_NONE) {
+                    const hn = p.factory.node_list_len(hclauses)
+                    var hi: i64 = 0
+                    while (hi < hn) {
+                        const hc = p.factory.node_list_nodes(hclauses)[hi]
+                        if (p.factory.heritage_clause(hc).token == k.KIND_IMPLEMENTS_KEYWORD) {
+                            const existing_types = p.factory.heritage_clause(hc).types
+                            var new_types: Buf(ast.NodeId) = .empty
+                            defer p.a.free(new_types)
+                            for (p.factory.node_list_nodes(existing_types)) |t| {
+                                p.a.push(&new_types, t)
+                            }
+                            const cloned = add_deep_clone_reparse(&p, class_name)
+                            p.a.push(&new_types, cloned)
+                            const updated = p.new_node_list(p.factory.node_list_loc(existing_types), new_types[0..])
+                            p.factory.set_heritage_clause_types(hc, updated)
+                            finish_mutated_node(&p, hc)
+                            return
+                        }
+                        hi = hi + 1
+                    }
+                }
+                const cloned_cn = add_deep_clone_reparse(&p, class_name)
+                const types_list = p.new_node_list(p.factory.loc(class_name), [_]ast.NodeId{ cloned_cn }[0..])
+                const heritage_clause = p.factory.new_heritage_clause(p.a, k.KIND_IMPLEMENTS_KEYWORD, types_list)
+                finish_reparsed_node(&p, heritage_clause, class_name)
+
+                if (hclauses == ast.NODE_LIST_ID_NONE) {
+                    const new_clauses = p.new_node_list(p.factory.loc(class_name), [_]ast.NodeId{ heritage_clause }[0..])
+                    hand.set_heritage_clauses(&p.factory, parent, new_clauses)
+                } else {
+                    var clauses_buf: Buf(ast.NodeId) = .empty
+                    defer p.a.free(clauses_buf)
+                    for (p.factory.node_list_nodes(hclauses)) |hc| {
+                        p.a.push(&clauses_buf, hc)
+                    }
+                    p.a.push(&clauses_buf, heritage_clause)
+                    const new_clauses = p.new_node_list(p.factory.node_list_loc(hclauses), clauses_buf[0..])
+                    hand.set_heritage_clauses(&p.factory, parent, new_clauses)
+                }
+                finish_mutated_node(&p, parent)
+            }
+        }
+        k.KIND_JSDOC_AUGMENTS_TAG => {
+            if (is_class_like(p.factory, parent)) {
+                const hclauses = hand.heritage_clauses(p.factory, parent)
+                if (hclauses != ast.NODE_LIST_ID_NONE) {
+                    const hn = p.factory.node_list_len(hclauses)
+                    var hi: i64 = 0
+                    while (hi < hn) {
+                        const hc = p.factory.node_list_nodes(hclauses)[hi]
+                        if (p.factory.heritage_clause(hc).token == k.KIND_EXTENDS_KEYWORD) {
+                            const htypes = p.factory.heritage_clause(hc).types
+                            if (p.factory.node_list_len(htypes) == 1) {
+                                const target_id = p.factory.node_list_nodes(htypes)[0]
+                                const target = p.factory.expression_with_type_arguments(target_id)
+                                const source_id = p.factory.jsdoc_augments_tag(tag).class_name
+                                const source = p.factory.expression_with_type_arguments(source_id)
+                                if (target.type_arguments == ast.NODE_LIST_ID_NONE and source.type_arguments != ast.NODE_LIST_ID_NONE and p.factory.kind(target.expression) != k.KIND_NULL_KEYWORD and (!ast_util.is_entity_name_expression(p.factory, p.a, target.expression) or ast_util.has_same_property_access_name(p.factory, p.a, target.expression, source.expression))) {
+                                    set_reparsed_type_arguments(&p, target_id, source.type_arguments)
+                                }
+                            }
+                            break
+                        }
+                        hi = hi + 1
+                    }
+                }
+            }
+        }
+        else => {}
+    }
+}
+
+fn set_reparsed_type_arguments(inout p: parser.Parser, target: ast.NodeId, source: ast.NodeListId) void {
+    const n = p.factory.node_list_len(source)
+    var type_arguments: Buf(ast.NodeId) = .empty
+    defer p.a.free(type_arguments)
+    var i: i64 = 0
+    while (i < n) {
+        const ta = p.factory.node_list_nodes(source)[i]
+        p.a.push(&type_arguments, add_deep_clone_reparse(&p, ta))
+        i = i + 1
+    }
+    const new_list = p.new_node_list(p.factory.node_list_loc(source), type_arguments[0..])
+    p.factory.set_expression_with_type_arguments_type_arguments(target, new_list)
+    finish_mutated_node(&p, target)
+}
+
+fn make_question_if_optional(inout p: parser.Parser, parameter_id: ast.NodeId) ast.NodeId {
+    const parameter = p.factory.jsdoc_parameter_or_property_tag(parameter_id)
+    var question_token: ast.NodeId = ast.NODE_ID_NONE
+    if (parameter.is_bracketed or (parameter.type_expression != ast.NODE_ID_NONE and p.factory.kind(hand.type_(p.factory, parameter.type_expression)) == k.KIND_JSDOC_OPTIONAL_TYPE)) {
+        question_token = p.factory.new_token(p.a, k.KIND_QUESTION_TOKEN)
+        const ploc = p.factory.loc(parameter_id)
+        p.factory.set_loc(question_token, ploc.pos(), ploc.end())
+        p.factory.set_flags(question_token, p.context_flags | nf.NODE_FLAGS_REPARSED)
+    }
+    return question_token
+}
+
+fn find_matching_parameter(f: ast.AstStore, a: Allocator, fun: ast.NodeId, parameter_tag_id: ast.NodeId, js_doc: ast.NodeId) ast.NodeId {
+    var tag_index: i64 = -1
+    var param_count: i64 = -1
+    const tags = f.jsdoc(js_doc).tags
+    for (f.node_list_nodes(tags)) |tag| {
+        if (f.kind(tag) == k.KIND_JSDOC_PARAMETER_TAG) {
+            param_count = param_count + 1
+            if (tag == parameter_tag_id) {
+                tag_index = param_count
+                break
+            }
+        }
+    }
+    const ptag_name = f.jsdoc_parameter_or_property_tag(parameter_tag_id).name
+    const params = hand.parameters(f, fun)
+    var parameter_index: i64 = 0
+    while (parameter_index < @len(params)) {
+        const parameter = params[parameter_index]
+        const pname = f.name(parameter)
+        if (f.kind(pname) == k.KIND_IDENTIFIER) {
+            if (f.kind(ptag_name) == k.KIND_IDENTIFIER) {
+                const ptag_text = hand.text(f, a, ptag_name)
+                if (hand.text(f, a, pname) == ptag_text or (parameter_index == tag_index and @len(ptag_text) == 0)) {
+                    return parameter
+                }
+            }
+        } else if (parameter_index == tag_index) {
+            return parameter
+        }
+        parameter_index = parameter_index + 1
+    }
+    return ast.NODE_ID_NONE
+}
+
+fn skip_satisfies_expressions(f: ast.AstStore, a: Allocator, node_: ast.NodeId) ast.NodeId {
+    var node = node_
+    while (node != ast.NODE_ID_NONE and f.kind(node) == k.KIND_SATISFIES_EXPRESSION) {
+        node = hand.expression(f, a, node)
+    }
+    return node
+}
+
+fn get_function_like_host(f: ast.AstStore, a: Allocator, host: ast.NodeId) ast.NodeId {
+    var fun = host
+    switch (f.kind(host)) {
+        k.KIND_VARIABLE_STATEMENT => {
+            const decls = f.node_list_nodes(f.variable_declaration_list(f.variable_statement(host).declaration_list).declarations)
+            if (@len(decls) != 0) {
+                fun = hand.initializer(f, decls[0])
+            }
+        }
+        k.KIND_PROPERTY_ASSIGNMENT, k.KIND_PROPERTY_DECLARATION => {
+            fun = hand.initializer(f, host)
+        }
+        k.KIND_EXPORT_ASSIGNMENT, k.KIND_RETURN_STATEMENT => {
+            fun = hand.expression(f, a, host)
+        }
+        k.KIND_EXPRESSION_STATEMENT => {
+            fun = ast_util.get_right_most_assigned_expression(f, a, hand.expression(f, a, host))
+        }
+        else => {}
+    }
+    fun = skip_satisfies_expressions(f, a, fun)
+    if (ast_util.is_function_like(f, fun)) {
+        return fun
+    }
+    return ast.NODE_ID_NONE
+}
+
+fn make_new_cast(inout p: parser.Parser, t: ast.NodeId, e: ast.NodeId, is_assertion: bool) ast.NodeId {
+    var assert_node: ast.NodeId = ast.NODE_ID_NONE
+    if (is_assertion) {
+        assert_node = p.factory.new_as_expression(p.a, e, t)
+    } else {
+        assert_node = p.factory.new_satisfies_expression(p.a, e, t)
+    }
+    return p.finish_node_with_end(assert_node, p.factory.pos(e), p.factory.end(e))
+}
+
+fn is_class_like(f: ast.AstStore, parent: ast.NodeId) bool {
+    const kind = f.kind(parent)
+    return kind == k.KIND_CLASS_DECLARATION or kind == k.KIND_CLASS_EXPRESSION
+}
+
+fn create_export_modifier(inout p: parser.Parser, location_node: ast.NodeId) ast.NodeListId {
+    const export_modifier = hand.new_modifier(&p.factory, p.a, k.KIND_EXPORT_KEYWORD)
+    const loc = p.factory.loc(location_node)
+    p.factory.set_loc(export_modifier, loc.pos(), loc.end())
+    p.factory.set_flags(export_modifier, p.context_flags | nf.NODE_FLAGS_REPARSED)
+    return p.new_modifier_list(loc, [_]ast.NodeId{ export_modifier }[0..])
+}
+
+// getInnermostNameOfJSDocNamespace returns the innermost identifier from a
+// JSDoc namespace chain (ModuleDeclaration).
+fn get_innermost_name_of_jsdoc_namespace(f: ast.AstStore, full_name_: ast.NodeId) ast.NodeId {
+    var full_name = full_name_
+    if (full_name == ast.NODE_ID_NONE) {
+        return ast.NODE_ID_NONE
+    }
+    while (f.kind(full_name) == k.KIND_MODULE_DECLARATION) {
+        const body = f.module_declaration(full_name).body
+        if (body == ast.NODE_ID_NONE) {
+            return f.name(full_name)
+        }
+        full_name = body
+    }
+    return full_name
+}
+
+// wrapInJSDocNamespace wraps a statement (typically a type alias) in namespace
+// declarations corresponding to a JSDoc dotted name.
+fn wrap_in_jsdoc_namespace(inout p: parser.Parser, full_name: ast.NodeId, statement: ast.NodeId, nested: bool) ast.NodeId {
+    if (full_name == ast.NODE_ID_NONE or !p.factory.is_module_declaration(full_name)) {
+        return statement
+    }
+    const fn_body = hand.body(p.factory, full_name)
+    const wrapped = wrap_in_jsdoc_namespace(&p, fn_body, statement, true)
+    const block_stmts = p.new_node_list(p.factory.loc(full_name), [_]ast.NodeId{ wrapped }[0..])
+    const block = p.factory.new_module_block(p.a, block_stmts)
+    finish_reparsed_node(&p, block, full_name)
+    var modifiers: ast.NodeListId = ast.NODE_LIST_ID_NONE
+    if (nested) {
+        modifiers = create_export_modifier(&p, full_name)
+    }
+    const fn_name = p.factory.name(full_name)
+    const cloned_name = add_deep_clone_reparse(&p, fn_name)
+    const result = p.factory.new_module_declaration(p.a, modifiers, k.KIND_NAMESPACE_KEYWORD, cloned_name, ast.NODE_ID_NONE, block)
+    finish_reparsed_node(&p, result, full_name)
+    p.a.push(&p.reparsed_clones, result)
+    return result
+}

@@ -700,6 +700,104 @@ end
 dispatch(out, "fn set_modifiers(inout self: AstStore, n: NodeId, modifiers: NodeListId) void", "modifiers", "                return\n") do |n|
   "                self.set_#{n.snake}_modifiers(n, modifiers)\n"
 end
+
+# DeepCloneReparse / DeepCloneReparseModifiers (deepclone.go)
+out << <<~CLONE.gsub(/^/, "    ")
+
+  fn deep_clone_reparse(inout self: AstStore, a: Allocator, node: NodeId) NodeId {
+      if (node == NODE_ID_NONE) {
+          return NODE_ID_NONE
+      }
+      const cloned = self.deep_clone_node_reparse(a, node)
+      self.set_parent_in_children(a, cloned)
+      self.set_flags(cloned, self.flags(cloned) | nf.NODE_FLAGS_REPARSED)
+      return cloned
+  }
+
+  fn deep_clone_reparse_modifiers(inout self: AstStore, a: Allocator, modifiers: NodeListId) NodeListId {
+      return self.deep_clone_reparse_node_list(a, modifiers)
+  }
+
+  fn deep_clone_reparse_node_list(inout self: AstStore, a: Allocator, list: NodeListId) NodeListId {
+      if (list == NODE_LIST_ID_NONE) {
+          return NODE_LIST_ID_NONE
+      }
+      const n = self.node_list_len(list)
+      var items: Buf(NodeId) = .empty
+      defer a.free(items)
+      var i: i64 = 0
+      while (i < n) {
+          const item = self.node_list_nodes(list)[i]
+          a.push(&items, self.deep_clone_node_reparse(a, item))
+          i = i + 1
+      }
+      const new_list = self.new_node_list(a, items[0..])
+      self.set_node_list_loc(new_list, self.node_list_loc(list))
+      self.set_modifier_list_flags(new_list, self.modifier_list_flags(list))
+      return new_list
+  }
+
+  fn set_parent_in_children(inout self: AstStore, a: Allocator, node: NodeId) void {
+      if (node == NODE_ID_NONE) {
+          return
+      }
+      var kids: Buf(NodeId) = .empty
+      defer a.free(kids)
+      _ = self.for_each_child(node, fn(c: NodeId) bool {
+          a.push(&kids, c)
+          return false
+      })
+      for (kids) |c| {
+          self.set_parent(c, node)
+          self.set_parent_in_children(a, c)
+      }
+  }
+
+  fn deep_clone_node_reparse(inout self: AstStore, a: Allocator, id: NodeId) NodeId {
+      if (id == NODE_ID_NONE) {
+          return NODE_ID_NONE
+      }
+      const kind = self.kind(id)
+      const loc_ = self.loc(id)
+      const flags_ = self.flags(id)
+      var cloned: NodeId = NODE_ID_NONE
+      switch (kind) {
+CLONE
+NODES.each do |n|
+  next if n.hand_written
+  ck = canonical_kinds(n)
+  next if ck.empty?
+  out << "            #{kind_list(ck)} => {\n"
+  if n.data?
+    decl = n.children.empty? ? "const" : "var"
+    out << "                #{decl} d = self.#{n.snake}_data[self.data_idx(id)]\n"
+    n.children.each do |m|
+      if m.list == "ModifierList"
+        out << "                d.#{m.field} = self.deep_clone_reparse_modifiers(a, d.#{m.field})\n"
+      elsif m.list || m.category == :list
+        out << "                d.#{m.field} = self.deep_clone_reparse_node_list(a, d.#{m.field})\n"
+      else
+        out << "                d.#{m.field} = self.deep_clone_node_reparse(a, d.#{m.field})\n"
+      end
+    end
+    out << "                const idx = @as(u32, @len(self.#{n.snake}_data))\n"
+    out << "                a.push(&self.#{n.snake}_data, d)\n"
+    out << "                cloned = self.new_node(a, kind, idx)\n"
+  else
+    out << "                cloned = self.new_node(a, kind, 0)\n"
+  end
+  out << "            }\n"
+end
+out << <<~CLONE_END.gsub(/^/, "    ")
+          else => {
+              cloned = self.new_node(a, kind, 0)
+          }
+      }
+      self.set_loc(cloned, loc_.pos(), loc_.end())
+      self.set_flags(cloned, flags_)
+      return cloned
+  }
+CLONE_END
 out << "}\n"
 
 out << <<~NEW

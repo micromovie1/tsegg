@@ -1,0 +1,230 @@
+=== typedef and namespace
+KindSourceFile [0,184] 65536
+  KindModuleDeclaration [49,59] 65544
+    KindIdentifier [49,50] 4259848 |A|
+    KindModuleBlock [49,59] 65544
+      KindModuleDeclaration [51,59] 65544
+        KindExportKeyword [51,59] 65544
+        KindIdentifier [51,52] 4259848 |B|
+        KindModuleBlock [51,59] 65544
+          KindJSTypeAliasDeclaration [31,104] 2162696
+            KindExportKeyword [31,104] 65544
+            KindIdentifier [53,59] 4521992 |MyType|
+            KindTypeParameter [26,27] 65544
+              KindIdentifier [26,27] 4259848 |T|
+              KindObjectKeyword [18,24] 4259848
+            KindTypeLiteral [63,104] 65544
+              KindPropertySignature [63,82] 65544
+                KindIdentifier [77,78] 4259848 |a|
+                KindTypeReference [74,75] 4259848
+                  KindIdentifier [74,75] 4259840 |T|
+              KindPropertySignature [82,104] 65544
+                KindIdentifier [102,103] 4259848 |b|
+                KindQuestionToken [82,104] 65544
+                KindStringKeyword [93,99] 4259848
+  KindJSTypeAliasDeclaration [116,168] 2162696
+    KindIdentifier [136,141] 4259848 |Items|
+    KindArrayType [145,168] 65544
+      KindTypeLiteral [145,168] 65544
+        KindPropertySignature [145,168] 65544
+          KindIdentifier [164,166] 4259848 |id|
+          KindNumberKeyword [156,162] 4259848
+  KindVariableStatement [0,183] 2162688
+    KindVariableDeclarationList [0,182] 65538
+      KindVariableDeclaration [176,182] 65536
+        KindIdentifier [176,178] 65536 |x|
+        KindNumericLiteral [180,182] 65536 |1|
+  KindEndOfFile [183,184] 65536
+reparsed_clones=14
+=== callback and import
+KindSourceFile [0,159] 65536
+  KindJSImportDeclaration [7,39] 65544
+    KindImportClause [15,22] 4259848
+      KindNamedImports [15,22] 4259840
+        KindImportSpecifier [16,20] 4259840
+          KindIdentifier [16,20] 4259840 |Foo|
+    KindStringLiteral [27,35] 4259848 |./foo|
+  KindJSTypeAliasDeclaration [39,143] 2162696
+    KindIdentifier [49,53] 4259848 |MyCb|
+    KindFunctionType [57,143] 65544
+      KindParameter [57,75] 2162696
+        KindIdentifier [57,75] 65544 |this|
+        KindTypeReference [64,70] 4259848
+          KindIdentifier [64,70] 4259840 |Window|
+      KindParameter [75,96] 65544
+        KindIdentifier [91,92] 4259848 |a|
+        KindStringKeyword [83,89] 4259848
+      KindParameter [96,123] 65544
+        KindDotDotDotToken [96,123] 65544
+        KindIdentifier [115,119] 4259848 |rest|
+        KindNumberKeyword [107,113] 4259848
+      KindBooleanKeyword [133,140] 4259848
+  KindVariableStatement [0,158] 2162688
+    KindVariableDeclarationList [0,157] 65538
+      KindVariableDeclaration [151,157] 65536
+        KindIdentifier [151,153] 65536 |y|
+        KindNumericLiteral [155,157] 65536 |1|
+  KindEndOfFile [158,159] 65536
+reparsed_clones=9
+=== overload
+KindSourceFile [0,213] 65536
+  KindFunctionDeclaration [8,16] 65544
+    KindIdentifier [71,74] 65544 |fn|
+    KindParameter [20,41] 65544
+      KindIdentifier [36,37] 4259848 |a|
+      KindNumberKeyword [28,34] 4259848
+    KindNumberKeyword [51,57] 4259848
+  KindFunctionDeclaration [0,91] 2162688
+    KindIdentifier [71,74] 65536 |fn|
+    KindParameter [75,76] 65536
+      KindIdentifier [75,76] 65536 |a|
+    KindBlock [77,91] 65536
+      KindReturnStatement [79,89] 65536
+        KindIdentifier [86,88] 65536 |a|
+  KindClassDeclaration [91,150] 65536
+    KindIdentifier [97,99] 65536 |C|
+    KindMethodDeclaration [109,117] 65544
+      KindIdentifier [101,142] 65544 |m|
+      KindParameter [118,136] 65544
+        KindIdentifier [134,135] 4259848 |s|
+        KindStringKeyword [126,132] 4259848
+    KindMethodDeclaration [101,148] 2162688
+      KindIdentifier [101,142] 65536 |m|
+      KindParameter [143,144] 65536
+        KindIdentifier [143,144] 65536 |s|
+      KindBlock [145,148] 65536
+  KindVariableStatement [150,212] 65536
+    KindVariableDeclarationList [150,211] 65538
+      KindVariableDeclaration [156,211] 65536
+        KindIdentifier [156,158] 65536 |o|
+        KindObjectLiteralExpression [160,211] 65536
+          KindMethodDeclaration [162,209] 2162688
+            KindIdentifier [162,203] 65536 |m|
+            KindParameter [204,205] 65536
+              KindIdentifier [204,205] 65536 |s|
+            KindBlock [206,209] 65536
+  KindEndOfFile [212,213] 65536
+reparsed_clones=5
+=== type and satisfies
+KindSourceFile [0,293] 65536
+  KindVariableStatement [0,32] 2162688
+    KindVariableDeclarationList [0,31] 65536
+      KindVariableDeclaration [25,31] 65536
+        KindIdentifier [25,27] 65536 |a|
+        KindNumberKeyword [11,17] 4259848
+        KindNumericLiteral [29,31] 65536 |1|
+  KindExpressionStatement [32,72] 2162688
+    KindBinaryExpression [32,71] 65536
+      KindPropertyAccessExpression [32,64] 65536
+        KindIdentifier [32,62] 65536 |exports|
+        KindIdentifier [63,64] 65536 |s|
+      KindStringKeyword [44,50] 4259848
+      KindEqualsToken [64,66] 65536
+      KindStringLiteral [66,71] 65536 |hi|
+  KindFunctionDeclaration [72,170] 65536
+    KindIdentifier [81,83] 65536 |f|
+    KindParameter [84,85] 65536
+      KindIdentifier [84,85] 65536 |x|
+    KindBlock [86,170] 65536
+      KindVariableStatement [88,127] 65536
+        KindVariableDeclarationList [88,126] 65538
+          KindVariableDeclaration [96,126] 65536
+            KindIdentifier [96,98] 65536 |y|
+            KindParenthesizedExpression [100,126] 2162688
+              KindAsExpression [124,125] 65536
+                KindIdentifier [124,125] 65536 |x|
+                KindNumberKeyword [112,118] 4259848
+      KindReturnStatement [127,168] 65536
+        KindParenthesizedExpression [136,167] 2162688
+          KindSatisfiesExpression [165,166] 65536
+            KindIdentifier [165,166] 65536 |y|
+            KindNumberKeyword [153,159] 4259848
+  KindVariableStatement [170,226] 2162688
+    KindVariableDeclarationList [170,225] 65538
+      KindVariableDeclaration [210,225] 65536
+        KindIdentifier [210,214] 65536 |obj|
+        KindSatisfiesExpression [216,225] 65536
+          KindObjectLiteralExpression [216,225] 65536
+            KindPropertyAssignment [218,223] 65536
+              KindIdentifier [218,220] 65536 |k|
+              KindNumericLiteral [221,223] 65536 |1|
+          KindTypeLiteral [187,200] 4259848
+            KindPropertySignature [188,198] 4259840
+              KindIdentifier [188,190] 4259840 |k|
+              KindNumberKeyword [191,198] 4259840
+  KindFunctionDeclaration [226,292] 2162688
+    KindIdentifier [272,274] 65536 |g|
+    KindParameter [275,276] 65536
+      KindIdentifier [275,276] 65536 |n|
+    KindFunctionType [238,259] 4259848
+      KindParameter [239,248] 4259840
+        KindIdentifier [239,240] 4259840 |n|
+        KindNumberKeyword [241,248] 4259840
+      KindStringKeyword [252,259] 4259840
+    KindBlock [277,292] 65536
+      KindReturnStatement [279,290] 65536
+        KindStringLiteral [286,289] 65536 ||
+  KindEndOfFile [292,293] 65536
+reparsed_clones=6
+=== params returns this template
+KindSourceFile [0,157] 65536
+  KindFunctionDeclaration [0,124] 2162688
+    KindIdentifier [101,104] 65536 |id|
+    KindTypeParameter [17,18] 4259848
+      KindIdentifier [17,18] 4259840 |T|
+    KindParameter [23,27] 65544
+      KindIdentifier [-1,-1] 0 |this|
+      KindTypeReference [29,32] 4259848
+        KindIdentifier [29,32] 4259840 |Ctx|
+    KindParameter [105,106] 65536
+      KindIdentifier [105,106] 65536 |a|
+      KindTypeReference [45,46] 4259848
+        KindIdentifier [45,46] 4259840 |T|
+    KindParameter [107,109] 65536
+      KindIdentifier [107,109] 65536 |b|
+      KindQuestionToken [53,76] 65544
+      KindNumberKeyword [61,67] 4259848
+    KindTypeReference [86,87] 4259848
+      KindIdentifier [86,87] 4259840 |T|
+    KindBlock [110,124] 65536
+      KindReturnStatement [112,122] 65536
+        KindIdentifier [119,121] 65536 |a|
+  KindClassDeclaration [124,156] 2162688
+    KindIdentifier [149,153] 65536 |Box|
+    KindTypeParameter [139,140] 4259848
+      KindIdentifier [139,140] 4259840 |U|
+  KindEndOfFile [156,157] 65536
+reparsed_clones=6
+=== class heritage and modifiers
+KindSourceFile [0,223] 65536
+  KindClassDeclaration [0,177] 2162688
+    KindIdentifier [80,84] 65536 |Sub|
+    KindHeritageClause [84,97] 65536
+      KindExpressionWithTypeArguments [92,97] 65536
+        KindIdentifier [92,97] 65536 |Base|
+        KindStringKeyword [22,28] 4259848
+    KindHeritageClause [47,49] 65544
+      KindExpressionWithTypeArguments [47,49] 4259848
+        KindIdentifier [47,49] 4259840 |I1|
+      KindExpressionWithTypeArguments [67,69] 4259848
+        KindIdentifier [67,69] 4259840 |I2|
+    KindPropertyDeclaration [99,136] 2162688
+      KindPrivateKeyword [106,115] 65544
+      KindReadonlyKeyword [115,125] 65544
+      KindIdentifier [99,131] 65536 |x|
+      KindNumericLiteral [133,135] 65536 |1|
+    KindMethodDeclaration [136,175] 2162688
+      KindProtectedKeyword [143,154] 65544
+      KindOverrideKeyword [154,164] 65544
+      KindIdentifier [136,170] 65536 |m|
+      KindBlock [172,175] 65536
+  KindVariableStatement [177,222] 65536
+    KindVariableDeclarationList [177,221] 65538
+      KindVariableDeclaration [183,221] 65536
+        KindIdentifier [183,187] 65536 |lit|
+        KindObjectLiteralExpression [189,221] 65536
+          KindMethodDeclaration [191,219] 2162688
+            KindIdentifier [191,214] 65536 |m|
+            KindBlock [216,219] 65536
+  KindEndOfFile [222,223] 65536
+reparsed_clones=3

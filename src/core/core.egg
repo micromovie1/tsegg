@@ -4,6 +4,7 @@
 uses alloc
 
 const strings = @import("../go/strings.egg")
+const su = @import("../stringutil/util.egg")
 const tspath = @import("../tspath/path.egg")
 const extension = @import("../tspath/extension.egg")
 const rooted_path = @import("../tspath/rooted_path.egg")
@@ -63,4 +64,36 @@ fn ensure_script_kind_from_file_name(a: Allocator, file_name: rooted_path.Rooted
         return kind
     }
     return scriptkind.SCRIPT_KIND_TS
+}
+
+fn compute_ecma_line_starts(a: Allocator, text: []u8) Buf(i64) {
+    var result: Buf(i64) = .empty
+    const text_len = @len(text)
+    var pos: i64 = 0
+    var line_start: i64 = 0
+    while (pos < text_len) {
+        const b = text[pos]
+        if (b < 128) {
+            pos = pos + 1
+            if (b == '\r') {
+                if (pos < text_len and text[pos] == '\n') {
+                    pos = pos + 1
+                }
+                a.push(&result, line_start)
+                line_start = pos
+            } else if (b == '\n') {
+                a.push(&result, line_start)
+                line_start = pos
+            }
+        } else {
+            const d = su.decode_rune(text[pos..])
+            pos = pos + d.size
+            if (su.is_line_break(d.r)) {
+                a.push(&result, line_start)
+                line_start = pos
+            }
+        }
+    }
+    a.push(&result, line_start)
+    return result
 }

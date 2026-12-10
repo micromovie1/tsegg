@@ -17,6 +17,7 @@ const strings = @import("../go/strings.egg")
 const unicode = @import("../go/unicode.egg")
 const su = @import("../stringutil/util.egg")
 const parser = @import("parser.egg")
+const reparser = @import("reparser.egg")
 const utilities = @import("utilities.egg")
 
 const JSDocResolveResult = struct {
@@ -131,7 +132,7 @@ fn with_jsdoc(inout p: parser.Parser, node: ast.NodeId, info: parser.JsdocScanne
             p.factory.set_flags(node, p.factory.flags(node) | nf.NODE_FLAGS_POSSIBLY_CONTAINS_DEPRECATED_TAG)
         }
         if (p.is_java_script()) {
-            // not ported yet: reparseTags (reparser.go)
+            reparser.reparse_tags(&p, node, jsdoc[0..])
         }
         p.a.push(&p.jsdoc_infos, parser.JSDocInfo{ .parent = node, .js_docs = jsdoc })
         return

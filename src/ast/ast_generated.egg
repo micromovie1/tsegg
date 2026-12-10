@@ -11182,6 +11182,1617 @@ const AstStore = struct {
             }
         }
     }
+    
+    fn deep_clone_reparse(inout self: AstStore, a: Allocator, node: NodeId) NodeId {
+        if (node == NODE_ID_NONE) {
+            return NODE_ID_NONE
+        }
+        const cloned = self.deep_clone_node_reparse(a, node)
+        self.set_parent_in_children(a, cloned)
+        self.set_flags(cloned, self.flags(cloned) | nf.NODE_FLAGS_REPARSED)
+        return cloned
+    }
+    
+    fn deep_clone_reparse_modifiers(inout self: AstStore, a: Allocator, modifiers: NodeListId) NodeListId {
+        return self.deep_clone_reparse_node_list(a, modifiers)
+    }
+    
+    fn deep_clone_reparse_node_list(inout self: AstStore, a: Allocator, list: NodeListId) NodeListId {
+        if (list == NODE_LIST_ID_NONE) {
+            return NODE_LIST_ID_NONE
+        }
+        const n = self.node_list_len(list)
+        var items: Buf(NodeId) = .empty
+        defer a.free(items)
+        var i: i64 = 0
+        while (i < n) {
+            const item = self.node_list_nodes(list)[i]
+            a.push(&items, self.deep_clone_node_reparse(a, item))
+            i = i + 1
+        }
+        const new_list = self.new_node_list(a, items[0..])
+        self.set_node_list_loc(new_list, self.node_list_loc(list))
+        self.set_modifier_list_flags(new_list, self.modifier_list_flags(list))
+        return new_list
+    }
+    
+    fn set_parent_in_children(inout self: AstStore, a: Allocator, node: NodeId) void {
+        if (node == NODE_ID_NONE) {
+            return
+        }
+        var kids: Buf(NodeId) = .empty
+        defer a.free(kids)
+        _ = self.for_each_child(node, fn(c: NodeId) bool {
+            a.push(&kids, c)
+            return false
+        })
+        for (kids) |c| {
+            self.set_parent(c, node)
+            self.set_parent_in_children(a, c)
+        }
+    }
+    
+    fn deep_clone_node_reparse(inout self: AstStore, a: Allocator, id: NodeId) NodeId {
+        if (id == NODE_ID_NONE) {
+            return NODE_ID_NONE
+        }
+        const kind = self.kind(id)
+        const loc_ = self.loc(id)
+        const flags_ = self.flags(id)
+        var cloned: NodeId = NODE_ID_NONE
+        switch (kind) {
+            kind_gen.KIND_UNKNOWN, kind_gen.KIND_END_OF_FILE, kind_gen.KIND_SINGLE_LINE_COMMENT_TRIVIA, kind_gen.KIND_MULTI_LINE_COMMENT_TRIVIA, kind_gen.KIND_NEW_LINE_TRIVIA, kind_gen.KIND_WHITESPACE_TRIVIA, kind_gen.KIND_CONFLICT_MARKER_TRIVIA, kind_gen.KIND_NON_TEXT_FILE_MARKER_TRIVIA, kind_gen.KIND_JSX_TEXT_ALL_WHITE_SPACES, kind_gen.KIND_OPEN_BRACE_TOKEN, kind_gen.KIND_CLOSE_BRACE_TOKEN, kind_gen.KIND_OPEN_PAREN_TOKEN, kind_gen.KIND_CLOSE_PAREN_TOKEN, kind_gen.KIND_OPEN_BRACKET_TOKEN, kind_gen.KIND_CLOSE_BRACKET_TOKEN, kind_gen.KIND_DOT_TOKEN, kind_gen.KIND_DOT_DOT_DOT_TOKEN, kind_gen.KIND_SEMICOLON_TOKEN, kind_gen.KIND_COMMA_TOKEN, kind_gen.KIND_QUESTION_DOT_TOKEN, kind_gen.KIND_LESS_THAN_TOKEN, kind_gen.KIND_LESS_THAN_SLASH_TOKEN, kind_gen.KIND_GREATER_THAN_TOKEN, kind_gen.KIND_LESS_THAN_EQUALS_TOKEN, kind_gen.KIND_GREATER_THAN_EQUALS_TOKEN, kind_gen.KIND_EQUALS_EQUALS_TOKEN, kind_gen.KIND_EXCLAMATION_EQUALS_TOKEN, kind_gen.KIND_EQUALS_EQUALS_EQUALS_TOKEN, kind_gen.KIND_EXCLAMATION_EQUALS_EQUALS_TOKEN, kind_gen.KIND_EQUALS_GREATER_THAN_TOKEN, kind_gen.KIND_PLUS_TOKEN, kind_gen.KIND_MINUS_TOKEN, kind_gen.KIND_ASTERISK_TOKEN, kind_gen.KIND_ASTERISK_ASTERISK_TOKEN, kind_gen.KIND_SLASH_TOKEN, kind_gen.KIND_PERCENT_TOKEN, kind_gen.KIND_PLUS_PLUS_TOKEN, kind_gen.KIND_MINUS_MINUS_TOKEN, kind_gen.KIND_LESS_THAN_LESS_THAN_TOKEN, kind_gen.KIND_GREATER_THAN_GREATER_THAN_TOKEN, kind_gen.KIND_GREATER_THAN_GREATER_THAN_GREATER_THAN_TOKEN, kind_gen.KIND_AMPERSAND_TOKEN, kind_gen.KIND_BAR_TOKEN, kind_gen.KIND_CARET_TOKEN, kind_gen.KIND_EXCLAMATION_TOKEN, kind_gen.KIND_TILDE_TOKEN, kind_gen.KIND_AMPERSAND_AMPERSAND_TOKEN, kind_gen.KIND_BAR_BAR_TOKEN, kind_gen.KIND_QUESTION_TOKEN, kind_gen.KIND_COLON_TOKEN, kind_gen.KIND_AT_TOKEN, kind_gen.KIND_QUESTION_QUESTION_TOKEN, kind_gen.KIND_BACKTICK_TOKEN, kind_gen.KIND_HASH_TOKEN, kind_gen.KIND_EQUALS_TOKEN, kind_gen.KIND_PLUS_EQUALS_TOKEN, kind_gen.KIND_MINUS_EQUALS_TOKEN, kind_gen.KIND_ASTERISK_EQUALS_TOKEN, kind_gen.KIND_ASTERISK_ASTERISK_EQUALS_TOKEN, kind_gen.KIND_SLASH_EQUALS_TOKEN, kind_gen.KIND_PERCENT_EQUALS_TOKEN, kind_gen.KIND_LESS_THAN_LESS_THAN_EQUALS_TOKEN, kind_gen.KIND_GREATER_THAN_GREATER_THAN_EQUALS_TOKEN, kind_gen.KIND_GREATER_THAN_GREATER_THAN_GREATER_THAN_EQUALS_TOKEN, kind_gen.KIND_AMPERSAND_EQUALS_TOKEN, kind_gen.KIND_BAR_EQUALS_TOKEN, kind_gen.KIND_BAR_BAR_EQUALS_TOKEN, kind_gen.KIND_AMPERSAND_AMPERSAND_EQUALS_TOKEN, kind_gen.KIND_QUESTION_QUESTION_EQUALS_TOKEN, kind_gen.KIND_CARET_EQUALS_TOKEN, kind_gen.KIND_JSDOC_COMMENT_TEXT_TOKEN, kind_gen.KIND_BREAK_KEYWORD, kind_gen.KIND_CASE_KEYWORD, kind_gen.KIND_CATCH_KEYWORD, kind_gen.KIND_CLASS_KEYWORD, kind_gen.KIND_CONST_KEYWORD, kind_gen.KIND_CONTINUE_KEYWORD, kind_gen.KIND_DEBUGGER_KEYWORD, kind_gen.KIND_DEFAULT_KEYWORD, kind_gen.KIND_DELETE_KEYWORD, kind_gen.KIND_DO_KEYWORD, kind_gen.KIND_ELSE_KEYWORD, kind_gen.KIND_ENUM_KEYWORD, kind_gen.KIND_EXPORT_KEYWORD, kind_gen.KIND_EXTENDS_KEYWORD, kind_gen.KIND_FINALLY_KEYWORD, kind_gen.KIND_FOR_KEYWORD, kind_gen.KIND_FUNCTION_KEYWORD, kind_gen.KIND_IF_KEYWORD, kind_gen.KIND_IN_KEYWORD, kind_gen.KIND_INSTANCE_OF_KEYWORD, kind_gen.KIND_NEW_KEYWORD, kind_gen.KIND_RETURN_KEYWORD, kind_gen.KIND_SWITCH_KEYWORD, kind_gen.KIND_THROW_KEYWORD, kind_gen.KIND_TRY_KEYWORD, kind_gen.KIND_TYPE_OF_KEYWORD, kind_gen.KIND_VAR_KEYWORD, kind_gen.KIND_WHILE_KEYWORD, kind_gen.KIND_WITH_KEYWORD, kind_gen.KIND_IMPLEMENTS_KEYWORD, kind_gen.KIND_INTERFACE_KEYWORD, kind_gen.KIND_LET_KEYWORD, kind_gen.KIND_PACKAGE_KEYWORD, kind_gen.KIND_PRIVATE_KEYWORD, kind_gen.KIND_PROTECTED_KEYWORD, kind_gen.KIND_PUBLIC_KEYWORD, kind_gen.KIND_STATIC_KEYWORD, kind_gen.KIND_YIELD_KEYWORD, kind_gen.KIND_ABSTRACT_KEYWORD, kind_gen.KIND_ACCESSOR_KEYWORD, kind_gen.KIND_AS_KEYWORD, kind_gen.KIND_ASSERTS_KEYWORD, kind_gen.KIND_ASSERT_KEYWORD, kind_gen.KIND_ASYNC_KEYWORD, kind_gen.KIND_AWAIT_KEYWORD, kind_gen.KIND_CONSTRUCTOR_KEYWORD, kind_gen.KIND_DECLARE_KEYWORD, kind_gen.KIND_GET_KEYWORD, kind_gen.KIND_IMMEDIATE_KEYWORD, kind_gen.KIND_INFER_KEYWORD, kind_gen.KIND_IS_KEYWORD, kind_gen.KIND_KEY_OF_KEYWORD, kind_gen.KIND_MODULE_KEYWORD, kind_gen.KIND_NAMESPACE_KEYWORD, kind_gen.KIND_OUT_KEYWORD, kind_gen.KIND_READONLY_KEYWORD, kind_gen.KIND_REQUIRE_KEYWORD, kind_gen.KIND_SATISFIES_KEYWORD, kind_gen.KIND_SET_KEYWORD, kind_gen.KIND_TYPE_KEYWORD, kind_gen.KIND_UNIQUE_KEYWORD, kind_gen.KIND_USING_KEYWORD, kind_gen.KIND_FROM_KEYWORD, kind_gen.KIND_GLOBAL_KEYWORD, kind_gen.KIND_OVERRIDE_KEYWORD, kind_gen.KIND_OF_KEYWORD, kind_gen.KIND_DEFER_KEYWORD, kind_gen.KIND_SOURCE_KEYWORD => {
+                cloned = self.new_node(a, kind, 0)
+            }
+            kind_gen.KIND_IDENTIFIER => {
+                const d = self.identifier_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.identifier_data))
+                a.push(&self.identifier_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PRIVATE_IDENTIFIER => {
+                const d = self.private_identifier_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.private_identifier_data))
+                a.push(&self.private_identifier_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_QUALIFIED_NAME => {
+                var d = self.qualified_name_data[self.data_idx(id)]
+                d.left = self.deep_clone_node_reparse(a, d.left)
+                d.right = self.deep_clone_node_reparse(a, d.right)
+                const idx = @as(u32, @len(self.qualified_name_data))
+                a.push(&self.qualified_name_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_COMPUTED_PROPERTY_NAME => {
+                var d = self.computed_property_name_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.computed_property_name_data))
+                a.push(&self.computed_property_name_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_DECORATOR => {
+                var d = self.decorator_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.decorator_data))
+                a.push(&self.decorator_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_EMPTY_STATEMENT => {
+                const d = self.empty_statement_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.empty_statement_data))
+                a.push(&self.empty_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IF_STATEMENT => {
+                var d = self.if_statement_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.then_statement = self.deep_clone_node_reparse(a, d.then_statement)
+                d.else_statement = self.deep_clone_node_reparse(a, d.else_statement)
+                const idx = @as(u32, @len(self.if_statement_data))
+                a.push(&self.if_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_DO_STATEMENT => {
+                var d = self.do_statement_data[self.data_idx(id)]
+                d.statement = self.deep_clone_node_reparse(a, d.statement)
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.do_statement_data))
+                a.push(&self.do_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_WHILE_STATEMENT => {
+                var d = self.while_statement_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.statement = self.deep_clone_node_reparse(a, d.statement)
+                const idx = @as(u32, @len(self.while_statement_data))
+                a.push(&self.while_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_FOR_STATEMENT => {
+                var d = self.for_statement_data[self.data_idx(id)]
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                d.condition = self.deep_clone_node_reparse(a, d.condition)
+                d.incrementor = self.deep_clone_node_reparse(a, d.incrementor)
+                d.statement = self.deep_clone_node_reparse(a, d.statement)
+                const idx = @as(u32, @len(self.for_statement_data))
+                a.push(&self.for_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_FOR_IN_STATEMENT, kind_gen.KIND_FOR_OF_STATEMENT => {
+                var d = self.for_in_or_of_statement_data[self.data_idx(id)]
+                d.await_modifier = self.deep_clone_node_reparse(a, d.await_modifier)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.statement = self.deep_clone_node_reparse(a, d.statement)
+                const idx = @as(u32, @len(self.for_in_or_of_statement_data))
+                a.push(&self.for_in_or_of_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_BREAK_STATEMENT => {
+                var d = self.break_statement_data[self.data_idx(id)]
+                d.label = self.deep_clone_node_reparse(a, d.label)
+                const idx = @as(u32, @len(self.break_statement_data))
+                a.push(&self.break_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CONTINUE_STATEMENT => {
+                var d = self.continue_statement_data[self.data_idx(id)]
+                d.label = self.deep_clone_node_reparse(a, d.label)
+                const idx = @as(u32, @len(self.continue_statement_data))
+                a.push(&self.continue_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_RETURN_STATEMENT => {
+                var d = self.return_statement_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.return_statement_data))
+                a.push(&self.return_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_WITH_STATEMENT => {
+                var d = self.with_statement_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.statement = self.deep_clone_node_reparse(a, d.statement)
+                const idx = @as(u32, @len(self.with_statement_data))
+                a.push(&self.with_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SWITCH_STATEMENT => {
+                var d = self.switch_statement_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.case_block = self.deep_clone_node_reparse(a, d.case_block)
+                const idx = @as(u32, @len(self.switch_statement_data))
+                a.push(&self.switch_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CASE_BLOCK => {
+                var d = self.case_block_data[self.data_idx(id)]
+                d.clauses = self.deep_clone_reparse_node_list(a, d.clauses)
+                const idx = @as(u32, @len(self.case_block_data))
+                a.push(&self.case_block_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CASE_CLAUSE, kind_gen.KIND_DEFAULT_CLAUSE => {
+                var d = self.case_or_default_clause_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.statements = self.deep_clone_reparse_node_list(a, d.statements)
+                const idx = @as(u32, @len(self.case_or_default_clause_data))
+                a.push(&self.case_or_default_clause_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_THROW_STATEMENT => {
+                var d = self.throw_statement_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.throw_statement_data))
+                a.push(&self.throw_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TRY_STATEMENT => {
+                var d = self.try_statement_data[self.data_idx(id)]
+                d.try_block = self.deep_clone_node_reparse(a, d.try_block)
+                d.catch_clause = self.deep_clone_node_reparse(a, d.catch_clause)
+                d.finally_block = self.deep_clone_node_reparse(a, d.finally_block)
+                const idx = @as(u32, @len(self.try_statement_data))
+                a.push(&self.try_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CATCH_CLAUSE => {
+                var d = self.catch_clause_data[self.data_idx(id)]
+                d.variable_declaration = self.deep_clone_node_reparse(a, d.variable_declaration)
+                d.block = self.deep_clone_node_reparse(a, d.block)
+                const idx = @as(u32, @len(self.catch_clause_data))
+                a.push(&self.catch_clause_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_DEBUGGER_STATEMENT => {
+                const d = self.debugger_statement_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.debugger_statement_data))
+                a.push(&self.debugger_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_LABELED_STATEMENT => {
+                var d = self.labeled_statement_data[self.data_idx(id)]
+                d.label = self.deep_clone_node_reparse(a, d.label)
+                d.statement = self.deep_clone_node_reparse(a, d.statement)
+                const idx = @as(u32, @len(self.labeled_statement_data))
+                a.push(&self.labeled_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_EXPRESSION_STATEMENT => {
+                var d = self.expression_statement_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.expression_statement_data))
+                a.push(&self.expression_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_BLOCK => {
+                var d = self.block_data[self.data_idx(id)]
+                d.statements = self.deep_clone_reparse_node_list(a, d.statements)
+                const idx = @as(u32, @len(self.block_data))
+                a.push(&self.block_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_VARIABLE_STATEMENT => {
+                var d = self.variable_statement_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.declaration_list = self.deep_clone_node_reparse(a, d.declaration_list)
+                const idx = @as(u32, @len(self.variable_statement_data))
+                a.push(&self.variable_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_VARIABLE_DECLARATION => {
+                var d = self.variable_declaration_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.exclamation_token = self.deep_clone_node_reparse(a, d.exclamation_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.variable_declaration_data))
+                a.push(&self.variable_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_VARIABLE_DECLARATION_LIST => {
+                var d = self.variable_declaration_list_data[self.data_idx(id)]
+                d.declarations = self.deep_clone_reparse_node_list(a, d.declarations)
+                const idx = @as(u32, @len(self.variable_declaration_list_data))
+                a.push(&self.variable_declaration_list_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_OBJECT_BINDING_PATTERN, kind_gen.KIND_ARRAY_BINDING_PATTERN => {
+                var d = self.binding_pattern_data[self.data_idx(id)]
+                d.elements = self.deep_clone_reparse_node_list(a, d.elements)
+                const idx = @as(u32, @len(self.binding_pattern_data))
+                a.push(&self.binding_pattern_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PARAMETER => {
+                var d = self.parameter_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.dot_dot_dot_token = self.deep_clone_node_reparse(a, d.dot_dot_dot_token)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.question_token = self.deep_clone_node_reparse(a, d.question_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.parameter_declaration_data))
+                a.push(&self.parameter_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_BINDING_ELEMENT => {
+                var d = self.binding_element_data[self.data_idx(id)]
+                d.dot_dot_dot_token = self.deep_clone_node_reparse(a, d.dot_dot_dot_token)
+                d.property_name = self.deep_clone_node_reparse(a, d.property_name)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.binding_element_data))
+                a.push(&self.binding_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_MISSING_DECLARATION => {
+                var d = self.missing_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                const idx = @as(u32, @len(self.missing_declaration_data))
+                a.push(&self.missing_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                var d = self.function_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.asterisk_token = self.deep_clone_node_reparse(a, d.asterisk_token)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.full_signature = self.deep_clone_node_reparse(a, d.full_signature)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.function_declaration_data))
+                a.push(&self.function_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                var d = self.class_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.heritage_clauses = self.deep_clone_reparse_node_list(a, d.heritage_clauses)
+                d.members = self.deep_clone_reparse_node_list(a, d.members)
+                const idx = @as(u32, @len(self.class_declaration_data))
+                a.push(&self.class_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                var d = self.class_expression_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.heritage_clauses = self.deep_clone_reparse_node_list(a, d.heritage_clauses)
+                d.members = self.deep_clone_reparse_node_list(a, d.members)
+                const idx = @as(u32, @len(self.class_expression_data))
+                a.push(&self.class_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_HERITAGE_CLAUSE => {
+                var d = self.heritage_clause_data[self.data_idx(id)]
+                d.types = self.deep_clone_reparse_node_list(a, d.types)
+                const idx = @as(u32, @len(self.heritage_clause_data))
+                a.push(&self.heritage_clause_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_INTERFACE_DECLARATION => {
+                var d = self.interface_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.heritage_clauses = self.deep_clone_reparse_node_list(a, d.heritage_clauses)
+                d.members = self.deep_clone_reparse_node_list(a, d.members)
+                const idx = @as(u32, @len(self.interface_declaration_data))
+                a.push(&self.interface_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                var d = self.type_alias_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.type_alias_declaration_data))
+                a.push(&self.type_alias_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_ENUM_MEMBER => {
+                var d = self.enum_member_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.enum_member_data))
+                a.push(&self.enum_member_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_ENUM_DECLARATION => {
+                var d = self.enum_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.members = self.deep_clone_reparse_node_list(a, d.members)
+                const idx = @as(u32, @len(self.enum_declaration_data))
+                a.push(&self.enum_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_MODULE_BLOCK => {
+                var d = self.module_block_data[self.data_idx(id)]
+                d.statements = self.deep_clone_reparse_node_list(a, d.statements)
+                const idx = @as(u32, @len(self.module_block_data))
+                a.push(&self.module_block_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NOT_EMITTED_STATEMENT => {
+                const d = self.not_emitted_statement_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.not_emitted_statement_data))
+                a.push(&self.not_emitted_statement_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NOT_EMITTED_TYPE_ELEMENT => {
+                const d = self.not_emitted_type_element_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.not_emitted_type_element_data))
+                a.push(&self.not_emitted_type_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IMPORT_DECLARATION, kind_gen.KIND_JS_IMPORT_DECLARATION => {
+                var d = self.import_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.import_clause = self.deep_clone_node_reparse(a, d.import_clause)
+                d.module_specifier = self.deep_clone_node_reparse(a, d.module_specifier)
+                d.attributes = self.deep_clone_node_reparse(a, d.attributes)
+                const idx = @as(u32, @len(self.import_declaration_data))
+                a.push(&self.import_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_EXTERNAL_MODULE_REFERENCE => {
+                var d = self.external_module_reference_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.external_module_reference_data))
+                a.push(&self.external_module_reference_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NAMESPACE_IMPORT => {
+                var d = self.namespace_import_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.namespace_import_data))
+                a.push(&self.namespace_import_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NAMED_IMPORTS => {
+                var d = self.named_imports_data[self.data_idx(id)]
+                d.elements = self.deep_clone_reparse_node_list(a, d.elements)
+                const idx = @as(u32, @len(self.named_imports_data))
+                a.push(&self.named_imports_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_EXPORT_ASSIGNMENT => {
+                var d = self.export_assignment_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.export_assignment_data))
+                a.push(&self.export_assignment_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT_DECLARATION => {
+                var d = self.namespace_export_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.namespace_export_declaration_data))
+                a.push(&self.namespace_export_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT => {
+                var d = self.namespace_export_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.namespace_export_data))
+                a.push(&self.namespace_export_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NAMED_EXPORTS => {
+                var d = self.named_exports_data[self.data_idx(id)]
+                d.elements = self.deep_clone_reparse_node_list(a, d.elements)
+                const idx = @as(u32, @len(self.named_exports_data))
+                a.push(&self.named_exports_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_EXPORT_SPECIFIER => {
+                var d = self.export_specifier_data[self.data_idx(id)]
+                d.property_name = self.deep_clone_node_reparse(a, d.property_name)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.export_specifier_data))
+                a.push(&self.export_specifier_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CALL_SIGNATURE => {
+                var d = self.call_signature_declaration_data[self.data_idx(id)]
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.call_signature_declaration_data))
+                a.push(&self.call_signature_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CONSTRUCT_SIGNATURE => {
+                var d = self.construct_signature_declaration_data[self.data_idx(id)]
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.construct_signature_declaration_data))
+                a.push(&self.construct_signature_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                var d = self.constructor_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.full_signature = self.deep_clone_node_reparse(a, d.full_signature)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.constructor_declaration_data))
+                a.push(&self.constructor_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                var d = self.get_accessor_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.full_signature = self.deep_clone_node_reparse(a, d.full_signature)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.get_accessor_declaration_data))
+                a.push(&self.get_accessor_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                var d = self.set_accessor_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.full_signature = self.deep_clone_node_reparse(a, d.full_signature)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.set_accessor_declaration_data))
+                a.push(&self.set_accessor_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_INDEX_SIGNATURE => {
+                var d = self.index_signature_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.index_signature_declaration_data))
+                a.push(&self.index_signature_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_METHOD_SIGNATURE => {
+                var d = self.method_signature_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.postfix_token = self.deep_clone_node_reparse(a, d.postfix_token)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.method_signature_declaration_data))
+                a.push(&self.method_signature_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                var d = self.method_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.asterisk_token = self.deep_clone_node_reparse(a, d.asterisk_token)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.postfix_token = self.deep_clone_node_reparse(a, d.postfix_token)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.full_signature = self.deep_clone_node_reparse(a, d.full_signature)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.method_declaration_data))
+                a.push(&self.method_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PROPERTY_SIGNATURE => {
+                var d = self.property_signature_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.postfix_token = self.deep_clone_node_reparse(a, d.postfix_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.property_signature_declaration_data))
+                a.push(&self.property_signature_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PROPERTY_DECLARATION => {
+                var d = self.property_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.postfix_token = self.deep_clone_node_reparse(a, d.postfix_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.property_declaration_data))
+                a.push(&self.property_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SEMICOLON_CLASS_ELEMENT => {
+                const d = self.semicolon_class_element_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.semicolon_class_element_data))
+                a.push(&self.semicolon_class_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                var d = self.class_static_block_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.class_static_block_declaration_data))
+                a.push(&self.class_static_block_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_OMITTED_EXPRESSION => {
+                cloned = self.new_node(a, kind, 0)
+            }
+            kind_gen.KIND_FALSE_KEYWORD, kind_gen.KIND_IMPORT_KEYWORD, kind_gen.KIND_NULL_KEYWORD, kind_gen.KIND_SUPER_KEYWORD, kind_gen.KIND_THIS_KEYWORD, kind_gen.KIND_TRUE_KEYWORD => {
+                const d = self.keyword_expression_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.keyword_expression_data))
+                a.push(&self.keyword_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_STRING_LITERAL => {
+                const d = self.string_literal_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.string_literal_data))
+                a.push(&self.string_literal_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NUMERIC_LITERAL => {
+                const d = self.numeric_literal_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.numeric_literal_data))
+                a.push(&self.numeric_literal_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_BIG_INT_LITERAL => {
+                const d = self.big_int_literal_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.big_int_literal_data))
+                a.push(&self.big_int_literal_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_REGULAR_EXPRESSION_LITERAL => {
+                const d = self.regular_expression_literal_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.regular_expression_literal_data))
+                a.push(&self.regular_expression_literal_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NO_SUBSTITUTION_TEMPLATE_LITERAL => {
+                const d = self.no_substitution_template_literal_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.no_substitution_template_literal_data))
+                a.push(&self.no_substitution_template_literal_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_BINARY_EXPRESSION => {
+                var d = self.binary_expression_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.left = self.deep_clone_node_reparse(a, d.left)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.operator_token = self.deep_clone_node_reparse(a, d.operator_token)
+                d.right = self.deep_clone_node_reparse(a, d.right)
+                const idx = @as(u32, @len(self.binary_expression_data))
+                a.push(&self.binary_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PREFIX_UNARY_EXPRESSION => {
+                var d = self.prefix_unary_expression_data[self.data_idx(id)]
+                d.operand = self.deep_clone_node_reparse(a, d.operand)
+                const idx = @as(u32, @len(self.prefix_unary_expression_data))
+                a.push(&self.prefix_unary_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_POSTFIX_UNARY_EXPRESSION => {
+                var d = self.postfix_unary_expression_data[self.data_idx(id)]
+                d.operand = self.deep_clone_node_reparse(a, d.operand)
+                const idx = @as(u32, @len(self.postfix_unary_expression_data))
+                a.push(&self.postfix_unary_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_YIELD_EXPRESSION => {
+                var d = self.yield_expression_data[self.data_idx(id)]
+                d.asterisk_token = self.deep_clone_node_reparse(a, d.asterisk_token)
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.yield_expression_data))
+                a.push(&self.yield_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                var d = self.arrow_function_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.full_signature = self.deep_clone_node_reparse(a, d.full_signature)
+                d.equals_greater_than_token = self.deep_clone_node_reparse(a, d.equals_greater_than_token)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.arrow_function_data))
+                a.push(&self.arrow_function_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                var d = self.function_expression_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.asterisk_token = self.deep_clone_node_reparse(a, d.asterisk_token)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.full_signature = self.deep_clone_node_reparse(a, d.full_signature)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.function_expression_data))
+                a.push(&self.function_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_AS_EXPRESSION => {
+                var d = self.as_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.as_expression_data))
+                a.push(&self.as_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SATISFIES_EXPRESSION => {
+                var d = self.satisfies_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.satisfies_expression_data))
+                a.push(&self.satisfies_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CONDITIONAL_EXPRESSION => {
+                var d = self.conditional_expression_data[self.data_idx(id)]
+                d.condition = self.deep_clone_node_reparse(a, d.condition)
+                d.question_token = self.deep_clone_node_reparse(a, d.question_token)
+                d.when_true = self.deep_clone_node_reparse(a, d.when_true)
+                d.colon_token = self.deep_clone_node_reparse(a, d.colon_token)
+                d.when_false = self.deep_clone_node_reparse(a, d.when_false)
+                const idx = @as(u32, @len(self.conditional_expression_data))
+                a.push(&self.conditional_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION => {
+                var d = self.property_access_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.question_dot_token = self.deep_clone_node_reparse(a, d.question_dot_token)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.property_access_expression_data))
+                a.push(&self.property_access_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_ELEMENT_ACCESS_EXPRESSION => {
+                var d = self.element_access_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.question_dot_token = self.deep_clone_node_reparse(a, d.question_dot_token)
+                d.argument_expression = self.deep_clone_node_reparse(a, d.argument_expression)
+                const idx = @as(u32, @len(self.element_access_expression_data))
+                a.push(&self.element_access_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CALL_EXPRESSION => {
+                var d = self.call_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.question_dot_token = self.deep_clone_node_reparse(a, d.question_dot_token)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                d.arguments = self.deep_clone_reparse_node_list(a, d.arguments)
+                const idx = @as(u32, @len(self.call_expression_data))
+                a.push(&self.call_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NEW_EXPRESSION => {
+                var d = self.new_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                d.arguments = self.deep_clone_reparse_node_list(a, d.arguments)
+                const idx = @as(u32, @len(self.new_expression_data))
+                a.push(&self.new_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_META_PROPERTY => {
+                var d = self.meta_property_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.meta_property_data))
+                a.push(&self.meta_property_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NON_NULL_EXPRESSION => {
+                var d = self.non_null_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.non_null_expression_data))
+                a.push(&self.non_null_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SPREAD_ELEMENT => {
+                var d = self.spread_element_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.spread_element_data))
+                a.push(&self.spread_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TEMPLATE_EXPRESSION => {
+                var d = self.template_expression_data[self.data_idx(id)]
+                d.head = self.deep_clone_node_reparse(a, d.head)
+                d.template_spans = self.deep_clone_reparse_node_list(a, d.template_spans)
+                const idx = @as(u32, @len(self.template_expression_data))
+                a.push(&self.template_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TEMPLATE_SPAN => {
+                var d = self.template_span_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.literal = self.deep_clone_node_reparse(a, d.literal)
+                const idx = @as(u32, @len(self.template_span_data))
+                a.push(&self.template_span_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TAGGED_TEMPLATE_EXPRESSION => {
+                var d = self.tagged_template_expression_data[self.data_idx(id)]
+                d.tag = self.deep_clone_node_reparse(a, d.tag)
+                d.question_dot_token = self.deep_clone_node_reparse(a, d.question_dot_token)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                d.template = self.deep_clone_node_reparse(a, d.template)
+                const idx = @as(u32, @len(self.tagged_template_expression_data))
+                a.push(&self.tagged_template_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PARENTHESIZED_EXPRESSION => {
+                var d = self.parenthesized_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.parenthesized_expression_data))
+                a.push(&self.parenthesized_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_ARRAY_LITERAL_EXPRESSION => {
+                var d = self.array_literal_expression_data[self.data_idx(id)]
+                d.elements = self.deep_clone_reparse_node_list(a, d.elements)
+                const idx = @as(u32, @len(self.array_literal_expression_data))
+                a.push(&self.array_literal_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_OBJECT_LITERAL_EXPRESSION => {
+                var d = self.object_literal_expression_data[self.data_idx(id)]
+                d.properties = self.deep_clone_reparse_node_list(a, d.properties)
+                const idx = @as(u32, @len(self.object_literal_expression_data))
+                a.push(&self.object_literal_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SPREAD_ASSIGNMENT => {
+                var d = self.spread_assignment_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.spread_assignment_data))
+                a.push(&self.spread_assignment_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PROPERTY_ASSIGNMENT => {
+                var d = self.property_assignment_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.postfix_token = self.deep_clone_node_reparse(a, d.postfix_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.property_assignment_data))
+                a.push(&self.property_assignment_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SHORTHAND_PROPERTY_ASSIGNMENT => {
+                var d = self.shorthand_property_assignment_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.postfix_token = self.deep_clone_node_reparse(a, d.postfix_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.equals_token = self.deep_clone_node_reparse(a, d.equals_token)
+                d.object_assignment_initializer = self.deep_clone_node_reparse(a, d.object_assignment_initializer)
+                const idx = @as(u32, @len(self.shorthand_property_assignment_data))
+                a.push(&self.shorthand_property_assignment_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_DELETE_EXPRESSION => {
+                var d = self.delete_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.delete_expression_data))
+                a.push(&self.delete_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_OF_EXPRESSION => {
+                var d = self.type_of_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.type_of_expression_data))
+                a.push(&self.type_of_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_VOID_EXPRESSION => {
+                var d = self.void_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.void_expression_data))
+                a.push(&self.void_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_AWAIT_EXPRESSION => {
+                var d = self.await_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.await_expression_data))
+                a.push(&self.await_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_ASSERTION_EXPRESSION => {
+                var d = self.type_assertion_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.type_assertion_data))
+                a.push(&self.type_assertion_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_VOID_KEYWORD, kind_gen.KIND_ANY_KEYWORD, kind_gen.KIND_BOOLEAN_KEYWORD, kind_gen.KIND_INTRINSIC_KEYWORD, kind_gen.KIND_NEVER_KEYWORD, kind_gen.KIND_NUMBER_KEYWORD, kind_gen.KIND_OBJECT_KEYWORD, kind_gen.KIND_STRING_KEYWORD, kind_gen.KIND_SYMBOL_KEYWORD, kind_gen.KIND_UNDEFINED_KEYWORD, kind_gen.KIND_UNKNOWN_KEYWORD, kind_gen.KIND_BIG_INT_KEYWORD => {
+                cloned = self.new_node(a, kind, 0)
+            }
+            kind_gen.KIND_UNION_TYPE => {
+                var d = self.union_type_node_data[self.data_idx(id)]
+                d.types = self.deep_clone_reparse_node_list(a, d.types)
+                const idx = @as(u32, @len(self.union_type_node_data))
+                a.push(&self.union_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_INTERSECTION_TYPE => {
+                var d = self.intersection_type_node_data[self.data_idx(id)]
+                d.types = self.deep_clone_reparse_node_list(a, d.types)
+                const idx = @as(u32, @len(self.intersection_type_node_data))
+                a.push(&self.intersection_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CONDITIONAL_TYPE => {
+                var d = self.conditional_type_node_data[self.data_idx(id)]
+                d.check_type = self.deep_clone_node_reparse(a, d.check_type)
+                d.extends_type = self.deep_clone_node_reparse(a, d.extends_type)
+                d.true_type = self.deep_clone_node_reparse(a, d.true_type)
+                d.false_type = self.deep_clone_node_reparse(a, d.false_type)
+                const idx = @as(u32, @len(self.conditional_type_node_data))
+                a.push(&self.conditional_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_OPERATOR => {
+                var d = self.type_operator_node_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.type_operator_node_data))
+                a.push(&self.type_operator_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_INFER_TYPE => {
+                var d = self.infer_type_node_data[self.data_idx(id)]
+                d.type_parameter = self.deep_clone_node_reparse(a, d.type_parameter)
+                const idx = @as(u32, @len(self.infer_type_node_data))
+                a.push(&self.infer_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_ARRAY_TYPE => {
+                var d = self.array_type_node_data[self.data_idx(id)]
+                d.element_type = self.deep_clone_node_reparse(a, d.element_type)
+                const idx = @as(u32, @len(self.array_type_node_data))
+                a.push(&self.array_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_INDEXED_ACCESS_TYPE => {
+                var d = self.indexed_access_type_node_data[self.data_idx(id)]
+                d.object_type = self.deep_clone_node_reparse(a, d.object_type)
+                d.index_type = self.deep_clone_node_reparse(a, d.index_type)
+                const idx = @as(u32, @len(self.indexed_access_type_node_data))
+                a.push(&self.indexed_access_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_REFERENCE => {
+                var d = self.type_reference_node_data[self.data_idx(id)]
+                d.type_name = self.deep_clone_node_reparse(a, d.type_name)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                const idx = @as(u32, @len(self.type_reference_node_data))
+                a.push(&self.type_reference_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_EXPRESSION_WITH_TYPE_ARGUMENTS => {
+                var d = self.expression_with_type_arguments_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                const idx = @as(u32, @len(self.expression_with_type_arguments_data))
+                a.push(&self.expression_with_type_arguments_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_LITERAL_TYPE => {
+                var d = self.literal_type_node_data[self.data_idx(id)]
+                d.literal = self.deep_clone_node_reparse(a, d.literal)
+                const idx = @as(u32, @len(self.literal_type_node_data))
+                a.push(&self.literal_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_THIS_TYPE => {
+                cloned = self.new_node(a, kind, 0)
+            }
+            kind_gen.KIND_TYPE_PREDICATE => {
+                var d = self.type_predicate_node_data[self.data_idx(id)]
+                d.asserts_modifier = self.deep_clone_node_reparse(a, d.asserts_modifier)
+                d.parameter_name = self.deep_clone_node_reparse(a, d.parameter_name)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.type_predicate_node_data))
+                a.push(&self.type_predicate_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IMPORT_ATTRIBUTE => {
+                var d = self.import_attribute_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.value = self.deep_clone_node_reparse(a, d.value)
+                const idx = @as(u32, @len(self.import_attribute_data))
+                a.push(&self.import_attribute_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IMPORT_ATTRIBUTES => {
+                var d = self.import_attributes_data[self.data_idx(id)]
+                d.attributes = self.deep_clone_reparse_node_list(a, d.attributes)
+                const idx = @as(u32, @len(self.import_attributes_data))
+                a.push(&self.import_attributes_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_QUERY => {
+                var d = self.type_query_node_data[self.data_idx(id)]
+                d.expr_name = self.deep_clone_node_reparse(a, d.expr_name)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                const idx = @as(u32, @len(self.type_query_node_data))
+                a.push(&self.type_query_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_MAPPED_TYPE => {
+                var d = self.mapped_type_node_data[self.data_idx(id)]
+                d.readonly_token = self.deep_clone_node_reparse(a, d.readonly_token)
+                d.type_parameter = self.deep_clone_node_reparse(a, d.type_parameter)
+                d.name_type = self.deep_clone_node_reparse(a, d.name_type)
+                d.question_token = self.deep_clone_node_reparse(a, d.question_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.members = self.deep_clone_reparse_node_list(a, d.members)
+                const idx = @as(u32, @len(self.mapped_type_node_data))
+                a.push(&self.mapped_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_LITERAL => {
+                var d = self.type_literal_node_data[self.data_idx(id)]
+                d.members = self.deep_clone_reparse_node_list(a, d.members)
+                const idx = @as(u32, @len(self.type_literal_node_data))
+                a.push(&self.type_literal_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TUPLE_TYPE => {
+                var d = self.tuple_type_node_data[self.data_idx(id)]
+                d.elements = self.deep_clone_reparse_node_list(a, d.elements)
+                const idx = @as(u32, @len(self.tuple_type_node_data))
+                a.push(&self.tuple_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_NAMED_TUPLE_MEMBER => {
+                var d = self.named_tuple_member_data[self.data_idx(id)]
+                d.dot_dot_dot_token = self.deep_clone_node_reparse(a, d.dot_dot_dot_token)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.question_token = self.deep_clone_node_reparse(a, d.question_token)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.named_tuple_member_data))
+                a.push(&self.named_tuple_member_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_OPTIONAL_TYPE => {
+                var d = self.optional_type_node_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.optional_type_node_data))
+                a.push(&self.optional_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_REST_TYPE => {
+                var d = self.rest_type_node_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.rest_type_node_data))
+                a.push(&self.rest_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PARENTHESIZED_TYPE => {
+                var d = self.parenthesized_type_node_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.parenthesized_type_node_data))
+                a.push(&self.parenthesized_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_FUNCTION_TYPE => {
+                var d = self.function_type_node_data[self.data_idx(id)]
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.function_type_node_data))
+                a.push(&self.function_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_CONSTRUCTOR_TYPE => {
+                var d = self.constructor_type_node_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.constructor_type_node_data))
+                a.push(&self.constructor_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TEMPLATE_HEAD => {
+                const d = self.template_head_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.template_head_data))
+                a.push(&self.template_head_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TEMPLATE_MIDDLE => {
+                const d = self.template_middle_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.template_middle_data))
+                a.push(&self.template_middle_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TEMPLATE_TAIL => {
+                const d = self.template_tail_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.template_tail_data))
+                a.push(&self.template_tail_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TEMPLATE_LITERAL_TYPE => {
+                var d = self.template_literal_type_node_data[self.data_idx(id)]
+                d.head = self.deep_clone_node_reparse(a, d.head)
+                d.template_spans = self.deep_clone_reparse_node_list(a, d.template_spans)
+                const idx = @as(u32, @len(self.template_literal_type_node_data))
+                a.push(&self.template_literal_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TEMPLATE_LITERAL_TYPE_SPAN => {
+                var d = self.template_literal_type_span_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                d.literal = self.deep_clone_node_reparse(a, d.literal)
+                const idx = @as(u32, @len(self.template_literal_type_span_data))
+                a.push(&self.template_literal_type_span_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SYNTHETIC_EXPRESSION => {
+                var d = self.synthetic_expression_data[self.data_idx(id)]
+                d.tuple_name_source = self.deep_clone_node_reparse(a, d.tuple_name_source)
+                const idx = @as(u32, @len(self.synthetic_expression_data))
+                a.push(&self.synthetic_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_PARTIALLY_EMITTED_EXPRESSION => {
+                var d = self.partially_emitted_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.partially_emitted_expression_data))
+                a.push(&self.partially_emitted_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_ELEMENT => {
+                var d = self.jsx_element_data[self.data_idx(id)]
+                d.opening_element = self.deep_clone_node_reparse(a, d.opening_element)
+                d.children = self.deep_clone_reparse_node_list(a, d.children)
+                d.closing_element = self.deep_clone_node_reparse(a, d.closing_element)
+                const idx = @as(u32, @len(self.jsx_element_data))
+                a.push(&self.jsx_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_ATTRIBUTES => {
+                var d = self.jsx_attributes_data[self.data_idx(id)]
+                d.properties = self.deep_clone_reparse_node_list(a, d.properties)
+                const idx = @as(u32, @len(self.jsx_attributes_data))
+                a.push(&self.jsx_attributes_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_NAMESPACED_NAME => {
+                var d = self.jsx_namespaced_name_data[self.data_idx(id)]
+                d.namespace = self.deep_clone_node_reparse(a, d.namespace)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.jsx_namespaced_name_data))
+                a.push(&self.jsx_namespaced_name_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_OPENING_ELEMENT => {
+                var d = self.jsx_opening_element_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                d.attributes = self.deep_clone_node_reparse(a, d.attributes)
+                const idx = @as(u32, @len(self.jsx_opening_element_data))
+                a.push(&self.jsx_opening_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_SELF_CLOSING_ELEMENT => {
+                var d = self.jsx_self_closing_element_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                d.attributes = self.deep_clone_node_reparse(a, d.attributes)
+                const idx = @as(u32, @len(self.jsx_self_closing_element_data))
+                a.push(&self.jsx_self_closing_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_FRAGMENT => {
+                var d = self.jsx_fragment_data[self.data_idx(id)]
+                d.opening_fragment = self.deep_clone_node_reparse(a, d.opening_fragment)
+                d.children = self.deep_clone_reparse_node_list(a, d.children)
+                d.closing_fragment = self.deep_clone_node_reparse(a, d.closing_fragment)
+                const idx = @as(u32, @len(self.jsx_fragment_data))
+                a.push(&self.jsx_fragment_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_OPENING_FRAGMENT => {
+                cloned = self.new_node(a, kind, 0)
+            }
+            kind_gen.KIND_JSX_CLOSING_FRAGMENT => {
+                cloned = self.new_node(a, kind, 0)
+            }
+            kind_gen.KIND_JSX_ATTRIBUTE => {
+                var d = self.jsx_attribute_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.initializer = self.deep_clone_node_reparse(a, d.initializer)
+                const idx = @as(u32, @len(self.jsx_attribute_data))
+                a.push(&self.jsx_attribute_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_SPREAD_ATTRIBUTE => {
+                var d = self.jsx_spread_attribute_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.jsx_spread_attribute_data))
+                a.push(&self.jsx_spread_attribute_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_CLOSING_ELEMENT => {
+                var d = self.jsx_closing_element_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                const idx = @as(u32, @len(self.jsx_closing_element_data))
+                a.push(&self.jsx_closing_element_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_EXPRESSION => {
+                var d = self.jsx_expression_data[self.data_idx(id)]
+                d.dot_dot_dot_token = self.deep_clone_node_reparse(a, d.dot_dot_dot_token)
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                const idx = @as(u32, @len(self.jsx_expression_data))
+                a.push(&self.jsx_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSX_TEXT => {
+                const d = self.jsx_text_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.jsx_text_data))
+                a.push(&self.jsx_text_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SYNTAX_LIST => {
+                var d = self.syntax_list_data[self.data_idx(id)]
+                d.children = self.deep_clone_reparse_node_list(a, d.children)
+                const idx = @as(u32, @len(self.syntax_list_data))
+                a.push(&self.syntax_list_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC => {
+                var d = self.jsdoc_data[self.data_idx(id)]
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                d.tags = self.deep_clone_reparse_node_list(a, d.tags)
+                const idx = @as(u32, @len(self.jsdoc_data))
+                a.push(&self.jsdoc_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_TYPE_EXPRESSION => {
+                var d = self.jsdoc_type_expression_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.jsdoc_type_expression_data))
+                a.push(&self.jsdoc_type_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_NON_NULLABLE_TYPE => {
+                var d = self.jsdoc_non_nullable_type_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.jsdoc_non_nullable_type_data))
+                a.push(&self.jsdoc_non_nullable_type_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_NULLABLE_TYPE => {
+                var d = self.jsdoc_nullable_type_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.jsdoc_nullable_type_data))
+                a.push(&self.jsdoc_nullable_type_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_ALL_TYPE => {
+                cloned = self.new_node(a, kind, 0)
+            }
+            kind_gen.KIND_JSDOC_VARIADIC_TYPE => {
+                var d = self.jsdoc_variadic_type_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.jsdoc_variadic_type_data))
+                a.push(&self.jsdoc_variadic_type_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_OPTIONAL_TYPE => {
+                var d = self.jsdoc_optional_type_data[self.data_idx(id)]
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.jsdoc_optional_type_data))
+                a.push(&self.jsdoc_optional_type_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_TYPE_TAG => {
+                var d = self.jsdoc_type_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_type_tag_data))
+                a.push(&self.jsdoc_type_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_UNKNOWN_TAG => {
+                var d = self.jsdoc_unknown_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_unknown_tag_data))
+                a.push(&self.jsdoc_unknown_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_TEMPLATE_TAG => {
+                var d = self.jsdoc_template_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.constraint = self.deep_clone_node_reparse(a, d.constraint)
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_template_tag_data))
+                a.push(&self.jsdoc_template_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_RETURN_TAG => {
+                var d = self.jsdoc_return_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_return_tag_data))
+                a.push(&self.jsdoc_return_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_PUBLIC_TAG => {
+                var d = self.jsdoc_public_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_public_tag_data))
+                a.push(&self.jsdoc_public_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_PRIVATE_TAG => {
+                var d = self.jsdoc_private_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_private_tag_data))
+                a.push(&self.jsdoc_private_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_PROTECTED_TAG => {
+                var d = self.jsdoc_protected_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_protected_tag_data))
+                a.push(&self.jsdoc_protected_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_READONLY_TAG => {
+                var d = self.jsdoc_readonly_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_readonly_tag_data))
+                a.push(&self.jsdoc_readonly_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_OVERRIDE_TAG => {
+                var d = self.jsdoc_override_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_override_tag_data))
+                a.push(&self.jsdoc_override_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_DEPRECATED_TAG => {
+                var d = self.jsdoc_deprecated_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_deprecated_tag_data))
+                a.push(&self.jsdoc_deprecated_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_SEE_TAG => {
+                var d = self.jsdoc_see_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.name_expression = self.deep_clone_node_reparse(a, d.name_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_see_tag_data))
+                a.push(&self.jsdoc_see_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_IMPLEMENTS_TAG => {
+                var d = self.jsdoc_implements_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.class_name = self.deep_clone_node_reparse(a, d.class_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_implements_tag_data))
+                a.push(&self.jsdoc_implements_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_AUGMENTS_TAG => {
+                var d = self.jsdoc_augments_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.class_name = self.deep_clone_node_reparse(a, d.class_name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_augments_tag_data))
+                a.push(&self.jsdoc_augments_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_SATISFIES_TAG => {
+                var d = self.jsdoc_satisfies_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_satisfies_tag_data))
+                a.push(&self.jsdoc_satisfies_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_THROWS_TAG => {
+                var d = self.jsdoc_throws_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_throws_tag_data))
+                a.push(&self.jsdoc_throws_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_THIS_TAG => {
+                var d = self.jsdoc_this_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_this_tag_data))
+                a.push(&self.jsdoc_this_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_IMPORT_TAG => {
+                var d = self.jsdoc_import_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.import_clause = self.deep_clone_node_reparse(a, d.import_clause)
+                d.module_specifier = self.deep_clone_node_reparse(a, d.module_specifier)
+                d.attributes = self.deep_clone_node_reparse(a, d.attributes)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_import_tag_data))
+                a.push(&self.jsdoc_import_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_CALLBACK_TAG => {
+                var d = self.jsdoc_callback_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_callback_tag_data))
+                a.push(&self.jsdoc_callback_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_OVERLOAD_TAG => {
+                var d = self.jsdoc_overload_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_overload_tag_data))
+                a.push(&self.jsdoc_overload_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_TYPEDEF_TAG => {
+                var d = self.jsdoc_typedef_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_typedef_tag_data))
+                a.push(&self.jsdoc_typedef_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_SIGNATURE => {
+                var d = self.jsdoc_signature_data[self.data_idx(id)]
+                d.type_parameters = self.deep_clone_reparse_node_list(a, d.type_parameters)
+                d.parameters = self.deep_clone_reparse_node_list(a, d.parameters)
+                d.type_ = self.deep_clone_node_reparse(a, d.type_)
+                const idx = @as(u32, @len(self.jsdoc_signature_data))
+                a.push(&self.jsdoc_signature_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_NAME_REFERENCE => {
+                var d = self.jsdoc_name_reference_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.jsdoc_name_reference_data))
+                a.push(&self.jsdoc_name_reference_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                var d = self.module_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.attributes = self.deep_clone_node_reparse(a, d.attributes)
+                d.body = self.deep_clone_node_reparse(a, d.body)
+                const idx = @as(u32, @len(self.module_declaration_data))
+                a.push(&self.module_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IMPORT_EQUALS_DECLARATION => {
+                var d = self.import_equals_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.module_reference = self.deep_clone_node_reparse(a, d.module_reference)
+                const idx = @as(u32, @len(self.import_equals_declaration_data))
+                a.push(&self.import_equals_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_EXPORT_DECLARATION => {
+                var d = self.export_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.export_clause = self.deep_clone_node_reparse(a, d.export_clause)
+                d.module_specifier = self.deep_clone_node_reparse(a, d.module_specifier)
+                d.attributes = self.deep_clone_node_reparse(a, d.attributes)
+                const idx = @as(u32, @len(self.export_declaration_data))
+                a.push(&self.export_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IMPORT_TYPE => {
+                var d = self.import_type_node_data[self.data_idx(id)]
+                d.argument = self.deep_clone_node_reparse(a, d.argument)
+                d.attributes = self.deep_clone_node_reparse(a, d.attributes)
+                d.qualifier = self.deep_clone_node_reparse(a, d.qualifier)
+                d.type_arguments = self.deep_clone_reparse_node_list(a, d.type_arguments)
+                const idx = @as(u32, @len(self.import_type_node_data))
+                a.push(&self.import_type_node_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IMPORT_CLAUSE => {
+                var d = self.import_clause_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.named_bindings = self.deep_clone_node_reparse(a, d.named_bindings)
+                const idx = @as(u32, @len(self.import_clause_data))
+                a.push(&self.import_clause_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_IMPORT_SPECIFIER => {
+                var d = self.import_specifier_data[self.data_idx(id)]
+                d.property_name = self.deep_clone_node_reparse(a, d.property_name)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.import_specifier_data))
+                a.push(&self.import_specifier_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_TEXT => {
+                const d = self.jsdoc_text_data[self.data_idx(id)]
+                const idx = @as(u32, @len(self.jsdoc_text_data))
+                a.push(&self.jsdoc_text_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_LINK => {
+                var d = self.jsdoc_link_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.jsdoc_link_data))
+                a.push(&self.jsdoc_link_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_LINK_PLAIN => {
+                var d = self.jsdoc_link_plain_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.jsdoc_link_plain_data))
+                a.push(&self.jsdoc_link_plain_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_LINK_CODE => {
+                var d = self.jsdoc_link_code_data[self.data_idx(id)]
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                const idx = @as(u32, @len(self.jsdoc_link_code_data))
+                a.push(&self.jsdoc_link_code_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_TYPE_PARAMETER => {
+                var d = self.type_parameter_declaration_data[self.data_idx(id)]
+                d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.constraint = self.deep_clone_node_reparse(a, d.constraint)
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.default_type = self.deep_clone_node_reparse(a, d.default_type)
+                const idx = @as(u32, @len(self.type_parameter_declaration_data))
+                a.push(&self.type_parameter_declaration_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_SYNTHETIC_REFERENCE_EXPRESSION => {
+                var d = self.synthetic_reference_expression_data[self.data_idx(id)]
+                d.expression = self.deep_clone_node_reparse(a, d.expression)
+                d.this_arg = self.deep_clone_node_reparse(a, d.this_arg)
+                const idx = @as(u32, @len(self.synthetic_reference_expression_data))
+                a.push(&self.synthetic_reference_expression_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_TYPE_LITERAL => {
+                var d = self.jsdoc_type_literal_data[self.data_idx(id)]
+                d.jsdoc_property_tags = self.deep_clone_reparse_node_list(a, d.jsdoc_property_tags)
+                const idx = @as(u32, @len(self.jsdoc_type_literal_data))
+                a.push(&self.jsdoc_type_literal_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            kind_gen.KIND_JSDOC_PARAMETER_TAG, kind_gen.KIND_JSDOC_PROPERTY_TAG => {
+                var d = self.jsdoc_parameter_or_property_tag_data[self.data_idx(id)]
+                d.tag_name = self.deep_clone_node_reparse(a, d.tag_name)
+                d.name = self.deep_clone_node_reparse(a, d.name)
+                d.type_expression = self.deep_clone_node_reparse(a, d.type_expression)
+                d.comment = self.deep_clone_reparse_node_list(a, d.comment)
+                const idx = @as(u32, @len(self.jsdoc_parameter_or_property_tag_data))
+                a.push(&self.jsdoc_parameter_or_property_tag_data, d)
+                cloned = self.new_node(a, kind, idx)
+            }
+            else => {
+                cloned = self.new_node(a, kind, 0)
+            }
+        }
+        self.set_loc(cloned, loc_.pos(), loc_.end())
+        self.set_flags(cloned, flags_)
+        return cloned
+    }
 }
 
 fn new_ast_store(a: Allocator) AstStore {

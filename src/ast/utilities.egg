@@ -577,3 +577,205 @@ fn is_require_call(f: g.AstStore, node: g.NodeId, require_string_literal_like_ar
     }
     return !require_string_literal_like_argument or is_string_literal_like(f, args[0])
 }
+
+fn is_type_node_kind(kind: k.Kind) bool {
+    switch (kind) {
+        k.KIND_ANY_KEYWORD, k.KIND_UNKNOWN_KEYWORD, k.KIND_NUMBER_KEYWORD, k.KIND_BIG_INT_KEYWORD, k.KIND_OBJECT_KEYWORD, k.KIND_BOOLEAN_KEYWORD, k.KIND_STRING_KEYWORD, k.KIND_SYMBOL_KEYWORD, k.KIND_VOID_KEYWORD, k.KIND_UNDEFINED_KEYWORD, k.KIND_NEVER_KEYWORD, k.KIND_INTRINSIC_KEYWORD, k.KIND_EXPRESSION_WITH_TYPE_ARGUMENTS, k.KIND_JSDOC_ALL_TYPE, k.KIND_JSDOC_NULLABLE_TYPE, k.KIND_JSDOC_NON_NULLABLE_TYPE, k.KIND_JSDOC_OPTIONAL_TYPE, k.KIND_JSDOC_VARIADIC_TYPE => {
+            return true
+        }
+        else => {}
+    }
+    return kind >= k.KIND_FIRST_TYPE_NODE and kind <= k.KIND_LAST_TYPE_NODE
+}
+
+fn is_type_node(f: g.AstStore, node: g.NodeId) bool {
+    return is_type_node_kind(f.kind(node))
+}
+
+fn is_assignment_expression(f: g.AstStore, a: Allocator, node: g.NodeId, exclude_compound_assignment: bool) bool {
+    if (node != g.NODE_ID_NONE and f.kind(node) == k.KIND_BINARY_EXPRESSION) {
+        const expr = f.binary_expression(node)
+        const op_kind = f.kind(expr.operator_token)
+        return (op_kind == k.KIND_EQUALS_TOKEN or !exclude_compound_assignment and g.is_assignment_operator(op_kind)) and
+            is_left_hand_side_expression(f, a, expr.left)
+    }
+    return false
+}
+
+fn get_right_most_assigned_expression(f: g.AstStore, a: Allocator, node_: g.NodeId) g.NodeId {
+    var node = node_
+    while (is_assignment_expression(f, a, node, false)) {
+        node = f.binary_expression(node).right
+    }
+    return node
+}
+
+fn is_string_or_numeric_literal_like(f: g.AstStore, node: g.NodeId) bool {
+    return is_string_literal_like(f, node) or f.is_numeric_literal(node)
+}
+
+fn is_access_expression(f: g.AstStore, node: g.NodeId) bool {
+    if (node == g.NODE_ID_NONE) {
+        return false
+    }
+    const kind = f.kind(node)
+    return kind == k.KIND_PROPERTY_ACCESS_EXPRESSION or kind == k.KIND_ELEMENT_ACCESS_EXPRESSION
+}
+
+fn is_exports_identifier(f: g.AstStore, node: g.NodeId) bool {
+    return f.is_identifier(node) and f.identifier(node).text == "exports"
+}
+
+fn is_module_identifier(f: g.AstStore, node: g.NodeId) bool {
+    return f.is_identifier(node) and f.identifier(node).text == "module"
+}
+
+fn is_this_identifier(f: g.AstStore, node: g.NodeId) bool {
+    return f.is_identifier(node) and f.identifier(node).text == "this"
+}
+
+fn is_literal_like_element_access(f: g.AstStore, node: g.NodeId) bool {
+    return f.is_element_access_expression(node) and is_string_or_numeric_literal_like(f, f.element_access_expression(node).argument_expression)
+}
+
+fn is_bindable_static_element_access_expression(f: g.AstStore, a: Allocator, node: g.NodeId, exclude_this_keyword: bool) bool {
+    return is_literal_like_element_access(f, node) and
+        (!exclude_this_keyword and f.kind(hand.expression(f, a, node)) == k.KIND_THIS_KEYWORD or is_bindable_static_name_expression(f, a, hand.expression(f, a, node), true))
+}
+
+fn is_bindable_static_access_expression(f: g.AstStore, a: Allocator, node: g.NodeId, exclude_this_keyword: bool) bool {
+    return (f.is_property_access_expression(node) and
+        (!exclude_this_keyword and f.kind(hand.expression(f, a, node)) == k.KIND_THIS_KEYWORD or f.is_identifier(f.name(node)) and is_bindable_static_name_expression(f, a, hand.expression(f, a, node), true))) or
+        is_bindable_static_element_access_expression(f, a, node, exclude_this_keyword)
+}
+
+fn is_bindable_static_name_expression(f: g.AstStore, a: Allocator, node: g.NodeId, exclude_this_keyword: bool) bool {
+    return is_entity_name_expression(f, a, node) or is_bindable_static_access_expression(f, a, node, exclude_this_keyword)
+}
+
+fn get_element_or_property_access_name(f: g.AstStore, a: Allocator, node: g.NodeId) g.NodeId {
+    switch (f.kind(node)) {
+        k.KIND_PROPERTY_ACCESS_EXPRESSION => {
+            const name = f.property_access_expression(node).name
+            if (f.is_identifier(name)) {
+                return name
+            }
+            return g.NODE_ID_NONE
+        }
+        k.KIND_ELEMENT_ACCESS_EXPRESSION => {
+            const arg = skip_parentheses(f, a, f.element_access_expression(node).argument_expression)
+            if (is_string_or_numeric_literal_like(f, arg)) {
+                return arg
+            }
+            return g.NODE_ID_NONE
+        }
+        else => {}
+    }
+    @panic("Unhandled case in GetElementOrPropertyAccessName")
+}
+
+fn is_module_exports_access_expression(f: g.AstStore, a: Allocator, node: g.NodeId) bool {
+    if (is_access_expression(f, node) and is_module_identifier(f, hand.expression(f, a, node))) {
+        const name = get_element_or_property_access_name(f, a, node)
+        if (name != g.NODE_ID_NONE) {
+            return hand.text(f, a, name) == "exports"
+        }
+    }
+    return false
+}
+
+fn is_entity_name_expression(f: g.AstStore, a: Allocator, node: g.NodeId) bool {
+    return is_entity_name_expression_ex(f, a, node, false)
+}
+
+fn is_entity_name_expression_ex(f: g.AstStore, a: Allocator, node: g.NodeId, allow_js: bool) bool {
+    return f.is_identifier(node) or
+        is_property_access_entity_name_expression(f, a, node, allow_js) or
+        (allow_js and (f.kind(node) == k.KIND_THIS_KEYWORD or is_element_access_entity_name_expression(f, a, node, allow_js)))
+}
+
+fn is_property_access_entity_name_expression(f: g.AstStore, a: Allocator, node: g.NodeId, allow_js: bool) bool {
+    return f.is_property_access_expression(node) and f.is_identifier(f.property_access_expression(node).name) and is_entity_name_expression_ex(f, a, f.property_access_expression(node).expression, allow_js)
+}
+
+fn is_element_access_entity_name_expression(f: g.AstStore, a: Allocator, node: g.NodeId, allow_js: bool) bool {
+    return f.is_element_access_expression(node) and is_string_or_numeric_literal_like(f, f.element_access_expression(node).argument_expression) and is_entity_name_expression_ex(f, a, f.element_access_expression(node).expression, allow_js)
+}
+
+fn has_same_property_access_name(f: g.AstStore, a: Allocator, node1: g.NodeId, node2: g.NodeId) bool {
+    if (f.kind(node1) == k.KIND_IDENTIFIER and f.kind(node2) == k.KIND_IDENTIFIER) {
+        return f.identifier(node1).text == f.identifier(node2).text
+    } else if (f.kind(node1) == k.KIND_PROPERTY_ACCESS_EXPRESSION and f.kind(node2) == k.KIND_PROPERTY_ACCESS_EXPRESSION) {
+        const p1 = f.property_access_expression(node1)
+        const p2 = f.property_access_expression(node2)
+        return hand.text(f, a, p1.name) == hand.text(f, a, p2.name) and
+            has_same_property_access_name(f, a, p1.expression, p2.expression)
+    }
+    return false
+}
+
+const JSDeclarationKind = distinct i32
+
+const JS_DECLARATION_KIND_NONE: JSDeclarationKind = 0
+const JS_DECLARATION_KIND_PROPERTY: JSDeclarationKind = 1
+const JS_DECLARATION_KIND_THIS_PROPERTY: JSDeclarationKind = 2
+const JS_DECLARATION_KIND_MODULE_EXPORTS: JSDeclarationKind = 3
+const JS_DECLARATION_KIND_EXPORTS_PROPERTY: JSDeclarationKind = 4
+const JS_DECLARATION_KIND_OBJECT_DEFINE_PROPERTY_VALUE: JSDeclarationKind = 5
+const JS_DECLARATION_KIND_OBJECT_DEFINE_PROPERTY_EXPORTS: JSDeclarationKind = 6
+
+fn is_bindable_object_define_property_call(f: g.AstStore, a: Allocator, node: g.NodeId) bool {
+    const args = hand.arguments(f, a, node)
+    if (@len(args) == 3) {
+        const expr = hand.expression(f, a, node)
+        if (f.is_property_access_expression(expr)) {
+            const pa = f.property_access_expression(expr)
+            if (f.is_identifier(pa.expression) and f.identifier(pa.expression).text == "Object" and
+                hand.text(f, a, pa.name) == "defineProperty" and
+                is_string_or_numeric_literal_like(f, args[1]) and
+                is_bindable_static_name_expression(f, a, args[0], true)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn get_assignment_declaration_kind(f: g.AstStore, a: Allocator, node: g.NodeId) JSDeclarationKind {
+    switch (f.kind(node)) {
+        k.KIND_BINARY_EXPRESSION => {
+            const bin = f.binary_expression(node)
+            if (f.kind(bin.operator_token) == k.KIND_EQUALS_TOKEN and is_access_expression(f, bin.left)) {
+                if (is_in_js_file(f, bin.left)) {
+                    if (is_module_exports_access_expression(f, a, bin.left) and !is_exports_identifier(f, bin.right)) {
+                        return JS_DECLARATION_KIND_MODULE_EXPORTS
+                    }
+                    const left_expr = hand.expression(f, a, bin.left)
+                    if ((is_module_exports_access_expression(f, a, left_expr) or is_exports_identifier(f, left_expr)) and
+                        get_element_or_property_access_name(f, a, bin.left) != g.NODE_ID_NONE) {
+                        return JS_DECLARATION_KIND_EXPORTS_PROPERTY
+                    }
+                    if (f.kind(left_expr) == k.KIND_THIS_KEYWORD) {
+                        return JS_DECLARATION_KIND_THIS_PROPERTY
+                    }
+                }
+                const left_expr = hand.expression(f, a, bin.left)
+                if ((f.kind(bin.left) == k.KIND_PROPERTY_ACCESS_EXPRESSION and is_entity_name_expression_ex(f, a, left_expr, is_in_js_file(f, bin.left)) and f.is_identifier(f.name(bin.left))) or
+                    (f.kind(bin.left) == k.KIND_ELEMENT_ACCESS_EXPRESSION and is_entity_name_expression_ex(f, a, left_expr, is_in_js_file(f, bin.left)))) {
+                    return JS_DECLARATION_KIND_PROPERTY
+                }
+            }
+        }
+        k.KIND_CALL_EXPRESSION => {
+            if (is_in_js_file(f, node) and is_bindable_object_define_property_call(f, a, node)) {
+                const entity_name = hand.arguments(f, a, node)[0]
+                if (is_exports_identifier(f, entity_name) or is_module_exports_access_expression(f, a, entity_name)) {
+                    return JS_DECLARATION_KIND_OBJECT_DEFINE_PROPERTY_EXPORTS
+                }
+                return JS_DECLARATION_KIND_OBJECT_DEFINE_PROPERTY_VALUE
+            }
+        }
+        else => {}
+    }
+    return JS_DECLARATION_KIND_NONE
+}
