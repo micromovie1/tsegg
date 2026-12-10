@@ -257,23 +257,11 @@ fn trim_left_ascii(s: []u8, cutset: []u8) []u8 from s {
 fn trim_right_func(s: []u8, f: fn(i32) bool) []u8 from s {
     var end = @len(s)
     while (end > 0) {
-        // Find start of last UTF-8 rune before end.
-        var start = end - 1
-        if (s[start] < 128) {
-            if (!f(@as(i32, s[start]))) {
-                return s[0..end]
-            }
-            end = start
-            continue
-        }
-        while (start > 0 and (s[start] & 0xC0) == 0x80) {
-            start = start - 1
-        }
-        const d = util.decode_rune(s[start..end])
-        if (start + d.size != end or !f(d.r)) {
+        const d = util.decode_last_rune(s[0..end])
+        if (!f(d.r)) {
             return s[0..end]
         }
-        end = start
+        end = end - d.size
     }
     return s[0..0]
 }
