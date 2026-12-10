@@ -9,6 +9,8 @@ const k = @import("kind_generated.egg")
 const mf = @import("modifierflags.egg")
 const nf = @import("nodeflags.egg")
 const core_text = @import("../core/text.egg")
+const builtin = @import("../go/builtin.egg")
+const strings = @import("../go/strings.egg")
 
 fn modifier_to_flag(token: k.Kind) mf.ModifierFlags {
     switch (token) {
@@ -342,4 +344,231 @@ fn can_have_decorators(f: g.AstStore, node: g.NodeId) bool {
 
 fn is_question_token(f: g.AstStore, node: g.NodeId) bool {
     return node != g.NODE_ID_NONE and f.kind(node) == k.KIND_QUESTION_TOKEN
+}
+
+fn is_string_literal_like(f: g.AstStore, node: g.NodeId) bool {
+    if (node == g.NODE_ID_NONE) {
+        return false
+    }
+    switch (f.kind(node)) {
+        k.KIND_STRING_LITERAL, k.KIND_NO_SUBSTITUTION_TEMPLATE_LITERAL => {
+            return true
+        }
+        else => {}
+    }
+    return false
+}
+
+// This should never be called outside the parser
+fn set_imports_of_source_file(inout f: g.AstStore, a: Allocator, file: g.NodeId, imports: []g.NodeId) void {
+    const list = f.new_node_list(a, imports)
+    const i = f.data_idx(file)
+    f.source_file_data[i].imports = list
+}
+
+fn is_literal_import_type_node(f: g.AstStore, node: g.NodeId) bool {
+    if (!f.is_import_type_node(node)) {
+        return false
+    }
+    const arg = f.import_type_node(node).argument
+    return f.is_literal_type_node(arg) and f.is_string_literal(f.literal_type_node(arg).literal)
+}
+
+fn is_ambient_module(f: g.AstStore, node: g.NodeId) bool {
+    return f.is_module_declaration(node) and (f.kind(f.module_declaration(node).name) == k.KIND_STRING_LITERAL or is_global_scope_augmentation(f, node))
+}
+
+fn is_external_module(f: g.AstStore, file: g.NodeId) bool {
+    return f.source_file(file).external_module_indicator != g.NODE_ID_NONE
+}
+
+fn is_global_scope_augmentation(f: g.AstStore, node: g.NodeId) bool {
+    return f.is_module_declaration(node) and f.module_declaration(node).keyword == k.KIND_GLOBAL_KEYWORD
+}
+
+fn is_any_import_or_re_export(f: g.AstStore, node: g.NodeId) bool {
+    return is_import_node(f, node) or f.is_export_declaration(node)
+}
+
+fn is_import_node(f: g.AstStore, node: g.NodeId) bool {
+    return is_any_import_syntax(f, node) or node != g.NODE_ID_NONE and f.kind(node) == k.KIND_JS_IMPORT_DECLARATION
+}
+
+fn is_any_import_syntax(f: g.AstStore, node: g.NodeId) bool {
+    if (node == g.NODE_ID_NONE) {
+        return false
+    }
+    const kind = f.kind(node)
+    return kind == k.KIND_IMPORT_DECLARATION or kind == k.KIND_IMPORT_EQUALS_DECLARATION
+}
+
+fn get_external_module_name(f: g.AstStore, a: Allocator, node: g.NodeId) g.NodeId {
+    switch (f.kind(node)) {
+        k.KIND_IMPORT_DECLARATION, k.KIND_JS_IMPORT_DECLARATION, k.KIND_EXPORT_DECLARATION => {
+            return hand.module_specifier(f, a, node)
+        }
+        k.KIND_IMPORT_EQUALS_DECLARATION => {
+            const mod_ref = f.import_equals_declaration(node).module_reference
+            if (f.kind(mod_ref) == k.KIND_EXTERNAL_MODULE_REFERENCE) {
+                return f.external_module_reference(mod_ref).expression
+            }
+            return g.NODE_ID_NONE
+        }
+        k.KIND_IMPORT_TYPE => {
+            return get_import_type_node_literal(f, node)
+        }
+        k.KIND_CALL_EXPRESSION => {
+            const args = hand.arguments(f, a, node)
+            if (@len(args) > 0) {
+                return args[0]
+            }
+            return g.NODE_ID_NONE
+        }
+        k.KIND_MODULE_DECLARATION => {
+            const name = f.module_declaration(node).name
+            if (f.is_string_literal(name)) {
+                return name
+            }
+            return g.NODE_ID_NONE
+        }
+        else => {}
+    }
+    @panic("Unhandled case in getExternalModuleName")
+}
+
+fn get_import_type_node_literal(f: g.AstStore, node: g.NodeId) g.NodeId {
+    if (f.is_import_type_node(node)) {
+        const import_type_node = f.import_type_node(node)
+        if (f.is_literal_type_node(import_type_node.argument)) {
+            const literal_type_node = f.literal_type_node(import_type_node.argument)
+            if (f.is_string_literal(literal_type_node.literal)) {
+                return literal_type_node.literal
+            }
+        }
+    }
+    return g.NODE_ID_NONE
+}
+
+fn is_import_call(f: g.AstStore, a: Allocator, node: g.NodeId) bool {
+    if (!f.is_call_expression(node)) {
+        return false
+    }
+    const e = f.call_expression(node).expression
+    return f.kind(e) == k.KIND_IMPORT_KEYWORD or is_import_phase_meta_property(f, a, e)
+}
+
+fn get_node_at_position(f: g.AstStore, file: g.NodeId, position: i64, include_jsdoc: bool) g.NodeId {
+    var current = file
+    while (true) {
+        var child: g.NodeId = g.NODE_ID_NONE
+        if (include_jsdoc) {
+            // not ported yet: current.JSDoc(file) (JSDoc)
+        }
+        if (child == g.NODE_ID_NONE) {
+            _ = f.for_each_child(current, fn(node: g.NodeId) bool {
+                if (node_contains_position(f, node, position)) {
+                    child = node
+                    return true
+                }
+                return false
+            })
+        }
+        if (child == g.NODE_ID_NONE or f.is_meta_property(child)) {
+            return current
+        }
+        current = child
+    }
+    @panic("unreachable")
+}
+
+fn node_contains_position(f: g.AstStore, node: g.NodeId, position: i64) bool {
+    const kind = f.kind(node)
+    return kind >= k.KIND_FIRST_NODE and f.pos(node) <= position and (position < f.end(node) or position == f.end(node) and kind == k.KIND_END_OF_FILE)
+}
+
+const ImportOrRequireMatch = struct {
+    index: i64
+    size: i64
+}
+
+fn find_import_or_require(text: []u8, start: i64) ImportOrRequireMatch {
+    var index = builtin.max(start, 0)
+    const n = @len(text)
+    while (index < n) {
+        const next = strings.index_any(text[index..], "ir")
+        if (next < 0) {
+            break
+        }
+        index = index + next
+
+        var size: i64 = 0
+        var expected: str = ""
+        if (text[index] == 'i') {
+            size = 6
+            expected = "import"
+        } else {
+            size = 7
+            expected = "require"
+        }
+        if (index + size <= n and text[index..index + size] == expected) {
+            return ImportOrRequireMatch{ .index = index, .size = size }
+        }
+        index = index + 1
+    }
+
+    return ImportOrRequireMatch{ .index = -1, .size = 0 }
+}
+
+fn for_each_dynamic_import_or_require_call(
+    f: g.AstStore,
+    a: Allocator,
+    file: g.NodeId,
+    include_type_space_imports: bool,
+    require_string_literal_like_argument: bool,
+    cb: fn(g.NodeId, g.NodeId) bool,
+) bool {
+    const is_java_script_file = is_in_js_file(f, file)
+    const text = f.source_file(file).text
+    var m = find_import_or_require(text, 0)
+    while (m.index >= 0) {
+        const node = get_node_at_position(f, file, m.index, is_java_script_file and include_type_space_imports)
+        if (is_java_script_file and is_require_call(f, node, require_string_literal_like_argument)) {
+            const args = hand.arguments(f, a, node)
+            if (cb(node, args[0])) {
+                return true
+            }
+        } else if (is_import_call(f, a, node)) {
+            const args = hand.arguments(f, a, node)
+            if (@len(args) > 0 and (!require_string_literal_like_argument or is_string_literal_like(f, args[0]))) {
+                if (cb(node, args[0])) {
+                    return true
+                }
+            }
+        } else if (include_type_space_imports and is_literal_import_type_node(f, node)) {
+            if (cb(node, f.literal_type_node(f.import_type_node(node).argument).literal)) {
+                return true
+            }
+        }
+        // skip past import/require
+        m = find_import_or_require(text, m.index + m.size)
+    }
+    return false
+}
+
+// Returns true if the node is a CallExpression to the identifier 'require' with
+// exactly one argument (of the form 'require("name")').
+// This function does not test if the node is in a JavaScript file or not.
+fn is_require_call(f: g.AstStore, node: g.NodeId, require_string_literal_like_argument: bool) bool {
+    if (!f.is_call_expression(node)) {
+        return false
+    }
+    const call = f.call_expression(node)
+    if (!f.is_identifier(call.expression) or f.identifier(call.expression).text != "require") {
+        return false
+    }
+    const args = f.node_list_nodes(call.arguments)
+    if (@len(args) != 1) {
+        return false
+    }
+    return !require_string_literal_like_argument or is_string_literal_like(f, args[0])
 }

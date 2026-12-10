@@ -62,6 +62,9 @@ const SourceFileData = struct {
     // If this is the SourceFile itself, then this module was "forced"
     // to be an external module (previously "true").
     external_module_indicator: g.NodeId
+    imports: g.NodeListId // []*LiteralLikeNode
+    module_augmentations: g.NodeListId // []*ModuleName
+    ambient_module_names: g.TextListId // []string
 }
 
 // A Go slice kept on a SourceFile ([]CommentDirective, []Pragma,
@@ -86,7 +89,7 @@ const CheckJsDirective = struct {
     range: comment.CommentRange
 }
 
-fn new_source_file(inout f: g.AstStore, a: Allocator, opts: parseoptions.SourceFileParseOptions, text_: str, statements: g.NodeListId, end_of_file_token: g.NodeId) g.NodeId {
+fn new_source_file(inout f: g.AstStore, a: Allocator, opts: parseoptions.SourceFileParseOptions, text_: str, statements_: g.NodeListId, end_of_file_token: g.NodeId) g.NodeId {
     const idx = @as(u32, @len(f.source_file_data))
     a.push(&f.source_file_data, SourceFileData{
         .symbol = 0,
@@ -96,7 +99,7 @@ fn new_source_file(inout f: g.AstStore, a: Allocator, opts: parseoptions.SourceF
         .file_name = opts.file_name,
         .parse_options = opts,
         .text = text_,
-        .statements = statements,
+        .statements = statements_,
         .end_of_file_token = end_of_file_token,
         .diagnostics = diag.empty_span(),
         .js_diagnostics = diag.empty_span(),
@@ -118,6 +121,9 @@ fn new_source_file(inout f: g.AstStore, a: Allocator, opts: parseoptions.SourceF
         .text_count = 0,
         .common_js_module_indicator = g.NODE_ID_NONE,
         .external_module_indicator = g.NODE_ID_NONE,
+        .imports = g.NODE_LIST_ID_NONE,
+        .module_augmentations = g.NODE_LIST_ID_NONE,
+        .ambient_module_names = @as(g.TextListId, 0),
     })
     return f.new_node(a, k.KIND_SOURCE_FILE, idx)
 }
@@ -864,6 +870,76 @@ fn import_clause(f: g.AstStore, a: Allocator, n: g.NodeId) g.NodeId {
     }
     var b: Buf(u8) = .empty
     a.append_str(&b, "Unhandled case in Node.ImportClause: ")
+    a.append_str(&b, f.kind(n).string(a))
+    @panic(b)
+}
+
+// n.ArgumentList() (ast.go).
+fn argument_list(f: g.AstStore, a: Allocator, n: g.NodeId) g.NodeListId {
+    switch (f.kind(n)) {
+        k.KIND_CALL_EXPRESSION => {
+            return f.call_expression(n).arguments
+        }
+        k.KIND_NEW_EXPRESSION => {
+            return f.new_expression(n).arguments
+        }
+        else => {}
+    }
+    var b: Buf(u8) = .empty
+    a.append_str(&b, "Unhandled case in Node.Arguments: ")
+    a.append_str(&b, f.kind(n).string(a))
+    @panic(b)
+}
+
+// n.Arguments() (ast.go).
+fn arguments(f: g.AstStore, a: Allocator, n: g.NodeId) []g.NodeId from f {
+    return f.node_list_nodes(argument_list(f, a, n))
+}
+
+// n.StatementList() (ast.go).
+fn statement_list(f: g.AstStore, a: Allocator, n: g.NodeId) g.NodeListId {
+    switch (f.kind(n)) {
+        k.KIND_SOURCE_FILE => {
+            return f.source_file(n).statements
+        }
+        k.KIND_BLOCK => {
+            return f.block(n).statements
+        }
+        k.KIND_MODULE_BLOCK => {
+            return f.module_block(n).statements
+        }
+        k.KIND_CASE_CLAUSE, k.KIND_DEFAULT_CLAUSE => {
+            return f.case_or_default_clause(n).statements
+        }
+        else => {}
+    }
+    var b: Buf(u8) = .empty
+    a.append_str(&b, "Unhandled case in Node.StatementList: ")
+    a.append_str(&b, f.kind(n).string(a))
+    @panic(b)
+}
+
+// n.Statements() (ast.go).
+fn statements(f: g.AstStore, a: Allocator, n: g.NodeId) []g.NodeId from f {
+    return f.node_list_nodes(statement_list(f, a, n))
+}
+
+// n.ModuleSpecifier() (ast.go).
+fn module_specifier(f: g.AstStore, a: Allocator, n: g.NodeId) g.NodeId {
+    switch (f.kind(n)) {
+        k.KIND_IMPORT_DECLARATION, k.KIND_JS_IMPORT_DECLARATION => {
+            return f.import_declaration(n).module_specifier
+        }
+        k.KIND_EXPORT_DECLARATION => {
+            return f.export_declaration(n).module_specifier
+        }
+        k.KIND_JSDOC_IMPORT_TAG => {
+            return f.jsdoc_import_tag(n).module_specifier
+        }
+        else => {}
+    }
+    var b: Buf(u8) = .empty
+    a.append_str(&b, "Unhandled case in Node.ModuleSpecifier: ")
     a.append_str(&b, f.kind(n).string(a))
     @panic(b)
 }

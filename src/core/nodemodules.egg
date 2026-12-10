@@ -1,0 +1,113 @@
+// Port of tsc/internal/core/nodemodules.go.
+
+uses alloc
+
+const statics = @import("../statics.egg")
+const strings = @import("../go/strings.egg")
+
+// require('module').builtinModules.filter(x => !x.match(/^(?:_|node:)/))
+const UNPREFIXED_NODE_CORE_MODULES = comptime statics.strs(@comptimeAllocator(), [_]str{
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+}[0..])
+
+// require('module').builtinModules.filter(x => x.startsWith('node:'))
+const EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES = comptime statics.strs(@comptimeAllocator(), [_]str{
+    "node:quic",
+    "node:sea",
+    "node:sqlite",
+    "node:test",
+    "node:test/reporters",
+}[0..])
+
+fn sorted_contains(list: []str, target: []u8) bool {
+    var lo: i64 = 0
+    var hi = @len(list)
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2
+        const c = strings.compare(list[mid], target)
+        if (c == 0) {
+            return true
+        }
+        if (c < 0) {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return false
+}
+
+fn is_unprefixed_node_core_module(name: []u8) bool {
+    return sorted_contains(UNPREFIXED_NODE_CORE_MODULES[0..], name)
+}
+
+fn is_exclusively_prefixed_node_core_module(name: []u8) bool {
+    return sorted_contains(EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES[0..], name)
+}
+
+fn is_node_core_module(name: []u8) bool {
+    if (is_unprefixed_node_core_module(name) or is_exclusively_prefixed_node_core_module(name)) {
+        return true
+    }
+    return strings.has_prefix(name, "node:") and is_unprefixed_node_core_module(name[5..])
+}
+
+fn non_relative_module_name_for_typing_cache(module_name: str) str {
+    if (is_node_core_module(module_name)) {
+        return "node"
+    }
+    return module_name
+}

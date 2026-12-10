@@ -33,6 +33,7 @@ const strings = @import("../go/strings.egg")
 const parser_types = @import("types.egg")
 const utilities = @import("utilities.egg")
 const jsdoc_file = @import("jsdoc.egg")
+const references = @import("references.egg")
 
 const ParseFlags = parser_types.ParseFlags
 
@@ -529,7 +530,7 @@ const Parser = struct {
                 p.finish_source_file(node, is_declaration_file)
             }
         }
-        // not ported yet: collectExternalModuleReferences (references.go)
+        references.collect_external_module_references(&p.factory, p.a, node)
         if (ast_util.is_in_js_file(p.factory, node)) {
             const span = attach_file_to_diagnostics(&p.diags, p.a, p.js_diagnostics[0..], node)
             hand.set_source_file_js_diagnostics(&p.factory, node, span)

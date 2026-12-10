@@ -1,0 +1,119 @@
+// Port of tsc/internal/parser/references.go.
+
+uses alloc
+
+const ast = @import("../ast/ast_generated.egg")
+const hand = @import("../ast/ast.egg")
+const ast_util = @import("../ast/utilities.egg")
+const mf = @import("../ast/modifierflags.egg")
+const nf = @import("../ast/nodeflags.egg")
+const nodemodules = @import("../core/nodemodules.egg")
+const tristate = @import("../core/tristate.egg")
+const strings = @import("../go/strings.egg")
+const tspath = @import("../tspath/path.egg")
+
+fn collect_external_module_references(inout f: ast.AstStore, a: Allocator, file: ast.NodeId) void {
+    var imports: Buf(ast.NodeId) = .empty
+    defer a.free(imports)
+    var module_augmentations: Buf(ast.NodeId) = .empty
+    defer a.free(module_augmentations)
+    var ambient_module_names: Buf(str) = .empty
+    defer a.free(ambient_module_names)
+
+    const stmts_list = f.source_file(file).statements
+    const n = f.node_list_len(stmts_list)
+    var i: i64 = 0
+    while (i < n) {
+        const node = f.node_list_nodes(stmts_list)[i]
+        collect_module_references(&f, a, file, node, false, &imports, &module_augmentations, &ambient_module_names)
+        i = i + 1
+    }
+
+    if (f.flags(file) & nf.NODE_FLAGS_POSSIBLY_CONTAINS_DYNAMIC_IMPORT != 0 or ast_util.is_in_js_file(f, file)) {
+        _ = ast_util.for_each_dynamic_import_or_require_call(f, a, file, true, true, fn(node: ast.NodeId, module_specifier: ast.NodeId) bool {
+            a.push(&imports, module_specifier)
+            return false
+        })
+    }
+
+    if (@len(imports) > 0) {
+        ast_util.set_imports_of_source_file(&f, a, file, imports[0..])
+    }
+    if (@len(module_augmentations) > 0) {
+        const list = f.new_node_list(a, module_augmentations[0..])
+        const fi = f.data_idx(file)
+        f.source_file_data[fi].module_augmentations = list
+    }
+    if (@len(ambient_module_names) > 0) {
+        const list = f.new_text_list(a, ambient_module_names[0..])
+        const fi = f.data_idx(file)
+        f.source_file_data[fi].ambient_module_names = list
+    }
+}
+
+fn collect_module_references(
+    inout f: ast.AstStore,
+    a: Allocator,
+    file: ast.NodeId,
+    node: ast.NodeId,
+    in_ambient_module: bool,
+    inout imports: Buf(ast.NodeId),
+    inout module_augmentations: Buf(ast.NodeId),
+    inout ambient_module_names: Buf(str),
+) void {
+    if (ast_util.is_any_import_or_re_export(f, node)) {
+        const module_name_expr = ast_util.get_external_module_name(f, a, node)
+        // TypeScript 1.0 spec (April 2014): 12.1.6
+        // An ExternalImportDeclaration in an AmbientExternalModuleDeclaration may reference other external modules
+        // only through top - level external module names. Relative external module names are not permitted.
+        if (module_name_expr != ast.NODE_ID_NONE and f.is_string_literal(module_name_expr)) {
+            const module_name = hand.text(f, a, module_name_expr)
+            if (@len(module_name) != 0 and (!in_ambient_module or !tspath.is_external_module_name_relative(module_name))) {
+                a.push(&imports, module_name_expr)
+                // !!! removed `&& p.currentNodeModulesDepth == 0`
+                const fi = f.data_idx(file)
+                const sf = f.source_file_data[fi]
+                if (sf.uses_uri_style_node_core_modules != tristate.TS_TRUE and !sf.is_declaration_file) {
+                    if (strings.has_prefix(module_name, "node:") and !nodemodules.is_exclusively_prefixed_node_core_module(module_name)) {
+                        // Presence of `node:` prefix takes precedence over unprefixed node core modules
+                        f.source_file_data[fi].uses_uri_style_node_core_modules = tristate.TS_TRUE
+                    } else if (sf.uses_uri_style_node_core_modules == tristate.TS_UNKNOWN and nodemodules.is_unprefixed_node_core_module(module_name)) {
+                        // Avoid `unprefixedNodeCoreModules.has` for every import
+                        f.source_file_data[fi].uses_uri_style_node_core_modules = tristate.TS_FALSE
+                    }
+                }
+            }
+        }
+        return
+    }
+    if (f.is_module_declaration(node) and ast_util.is_ambient_module(f, node) and (in_ambient_module or ast_util.has_syntactic_modifier(f, node, mf.MODIFIER_FLAGS_AMBIENT) or f.source_file(file).is_declaration_file)) {
+        const name = f.module_declaration(node).name
+        const name_text = hand.text(f, a, name)
+        // Ambient module declarations can be interpreted as augmentations for some existing external modules.
+        // This will happen in two cases:
+        // - if current file is external module then module augmentation is a ambient module declaration defined in the top level scope
+        // - if current file is not external module then module augmentation is an ambient module declaration with non-relative module name
+        //   immediately nested in top level ambient module declaration .
+        if (ast_util.is_external_module(f, file) or (in_ambient_module and !tspath.is_external_module_name_relative(name_text))) {
+            a.push(&module_augmentations, name)
+        } else if (!in_ambient_module) {
+            a.push(&ambient_module_names, name_text)
+            // An AmbientExternalModuleDeclaration declares an external module.
+            // This type of declaration is permitted only in the global module.
+            // The StringLiteral must specify a top - level external module name.
+            // Relative external module names are not permitted
+            // NOTE: body of ambient module is always a module block, if it exists
+            const body = hand.body(f, node)
+            if (body != ast.NODE_ID_NONE) {
+                const body_stmts = hand.statement_list(f, a, body)
+                const n = f.node_list_len(body_stmts)
+                var i: i64 = 0
+                while (i < n) {
+                    const statement = f.node_list_nodes(body_stmts)[i]
+                    collect_module_references(&f, a, file, statement, true, &imports, &module_augmentations, &ambient_module_names)
+                    i = i + 1
+                }
+            }
+        }
+    }
+}
