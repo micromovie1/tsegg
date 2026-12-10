@@ -764,7 +764,15 @@ out << <<~CLONE.gsub(/^/, "    ")
       switch (kind) {
 CLONE
 NODES.each do |n|
-  next if n.hand_written
+  if n.hand_written
+    ck = canonical_kinds(n)
+    unless ck.empty?
+      out << "            #{kind_list(ck)} => {\n"
+      out << "                @panic(\"Cannot deep-clone #{n.name}\")\n"
+      out << "            }\n"
+    end
+    next
+  end
   ck = canonical_kinds(n)
   next if ck.empty?
   out << "            #{kind_list(ck)} => {\n"

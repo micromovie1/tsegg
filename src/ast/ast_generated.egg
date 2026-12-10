@@ -12667,6 +12667,9 @@ const AstStore = struct {
                 a.push(&self.jsdoc_name_reference_data, d)
                 cloned = self.new_node(a, kind, idx)
             }
+            kind_gen.KIND_SOURCE_FILE => {
+                @panic("Cannot deep-clone SourceFile")
+            }
             kind_gen.KIND_MODULE_DECLARATION => {
                 var d = self.module_declaration_data[self.data_idx(id)]
                 d.modifiers = self.deep_clone_reparse_modifiers(a, d.modifiers)
