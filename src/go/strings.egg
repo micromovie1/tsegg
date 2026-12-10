@@ -266,6 +266,19 @@ fn trim_right_func(s: []u8, f: fn(i32) bool) []u8 from s {
     return s[0..0]
 }
 
+// s with all leading UTF-8 runes satisfying f removed.
+fn trim_left_func(s: []u8, f: fn(i32) bool) []u8 from s {
+    var start: i64 = 0
+    while (start < @len(s)) {
+        const d = util.decode_rune(s[start..])
+        if (!f(d.r)) {
+            return s[start..]
+        }
+        start = start + d.size
+    }
+    return s[0..0]
+}
+
 // How many substrs, not overlapping, s holds (a non-empty substr).
 fn count(s: []u8, substr: []u8) i64 {
     var n: i64 = 0
