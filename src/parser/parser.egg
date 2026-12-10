@@ -560,7 +560,7 @@ const Parser = struct {
         p.factory.source_file_data[i].node_count = p.factory.node_count() - p.node_count_base
         p.factory.source_file_data[i].text_count = p.factory.text_count() - p.text_count_base
         p.factory.source_file_data[i].identifier_count = p.identifier_count
-        // not ported yet: SetJSDocCache(createJSDocCache()) (JSDoc)
+        p.create_jsdoc_cache()
         // For non-JS files, enable lazy JSDoc parsing on demand
         if (!p.is_java_script()) {
             hand.set_source_file_has_lazy_jsdoc(&p.factory, result, true)
@@ -571,7 +571,15 @@ const Parser = struct {
         parseoptions.set_external_module_indicator(&p.factory, p.a, result, p.opts.external_module_indicator_options)
     }
 
-    // createJSDocCache: ported with the part that uses it.
+    fn create_jsdoc_cache(inout p: Parser) void {
+        var i: i64 = 0
+        while (i < @len(p.jsdoc_infos)) {
+            const parent = p.jsdoc_infos[i].parent
+            const list = if (@len(p.jsdoc_infos[i].js_docs) > 0) p.factory.new_node_list(p.a, p.jsdoc_infos[i].js_docs[0..]) else ast.NODE_LIST_ID_NONE
+            p.factory.jsdoc_cache.put(p.a, parent, list)
+            i = i + 1
+        }
+    }
 
     fn parse_toplevel_statement(inout p: Parser, i: i64) ast.NodeId {
         p.statement_has_await_identifier = false

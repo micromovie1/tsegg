@@ -244,6 +244,28 @@ fn trim_suffix(s: []u8, suffix: []u8) []u8 from s {
     return s
 }
 
+// s with all leading bytes in cutset (ASCII) removed.
+fn trim_left_ascii(s: []u8, cutset: []u8) []u8 from s {
+    var i: i64 = 0
+    while (i < @len(s) and index_byte(cutset, s[i]) >= 0) {
+        i = i + 1
+    }
+    return s[i..]
+}
+
+// s with all trailing UTF-8 runes satisfying f removed.
+fn trim_right_func(s: []u8, f: fn(i32) bool) []u8 from s {
+    var end = @len(s)
+    while (end > 0) {
+        const d = util.decode_last_rune(s[0..end])
+        if (!f(d.r)) {
+            return s[0..end]
+        }
+        end = end - d.size
+    }
+    return s[0..0]
+}
+
 // How many substrs, not overlapping, s holds (a non-empty substr).
 fn count(s: []u8, substr: []u8) i64 {
     var n: i64 = 0

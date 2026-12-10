@@ -285,6 +285,7 @@ out = +<<~HEAD
   const tf = @import("tokenflags.egg")
   const core_text = @import("../core/text.egg")
   const hand = @import("ast.egg")
+  const map = @import("std/map")
 
   const NodeId = distinct u32
   const NodeListId = distinct u32
@@ -338,6 +339,7 @@ out << "    list_items: Buf(NodeId)\n"
 out << "    text_lists: Buf(TextListHeader)\n"
 out << "    text_items: Buf(str)\n"
 out << "    text_count_: i64\n"
+out << "    jsdoc_cache: map.HashMap(NodeId, NodeListId)\n"
 # Go slices kept on a SourceFile, which SourceFileData holds as spans of
 # these (hand.ItemSpan).
 HAND_STORES = { "comment_directives" => "hand.CommentDirective", "pragmas" => "hand.Pragma",
@@ -349,7 +351,7 @@ stored.each do |n|
 end
 
 out << "\n    fn free(sink self: AstStore, a: Allocator) void {\n"
-(%w[headers lists list_items text_lists text_items] + HAND_STORES.keys).each { |f| out << "        a.free(self.#{f})\n" }
+(%w[headers lists list_items text_lists text_items jsdoc_cache] + HAND_STORES.keys).each { |f| out << "        a.free(self.#{f})\n" }
 stored.each { |n| out << "        a.free(self.#{n.snake}_data)\n" }
 out << "    }\n"
 
@@ -710,6 +712,7 @@ out << <<~NEW
           .text_lists = .empty,
           .text_items = .empty,
           .text_count_ = 0,
+          .jsdoc_cache = map.HashMap(NodeId, NodeListId).init(),
   #{HAND_STORES.keys.map { |f| "        .#{f} = .empty,\n" }.join}#{stored.map { |n| "        .#{n.snake}_data = .empty,\n" }.join.rstrip}
       }
       // Index 0 of headers, lists and text lists is nil.

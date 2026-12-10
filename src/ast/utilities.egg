@@ -462,7 +462,12 @@ fn get_node_at_position(f: g.AstStore, file: g.NodeId, position: i64, include_js
     while (true) {
         var child: g.NodeId = g.NODE_ID_NONE
         if (include_jsdoc) {
-            // not ported yet: current.JSDoc(file) (JSDoc)
+            for (hand.eager_jsdoc(f, current)) |jsdoc| {
+                if (node_contains_position(f, jsdoc, position)) {
+                    child = jsdoc
+                    break
+                }
+            }
         }
         if (child == g.NODE_ID_NONE) {
             _ = f.for_each_child(current, fn(node: g.NodeId) bool {

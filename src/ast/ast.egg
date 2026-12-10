@@ -12,6 +12,7 @@ const scriptkind = @import("../core/scriptkind.egg")
 const languagevariant = @import("../core/languagevariant.egg")
 const tristate = @import("../core/tristate.egg")
 const mf = @import("modifierflags.egg")
+const nf = @import("nodeflags.egg")
 const utilities = @import("utilities.egg")
 const comment = @import("comment.egg")
 const core_text = @import("../core/text.egg")
@@ -147,6 +148,22 @@ fn set_source_file_jsdoc_diagnostics(inout f: g.AstStore, file: g.NodeId, diagno
 fn set_source_file_has_lazy_jsdoc(inout f: g.AstStore, file: g.NodeId, v: bool) void {
     const i = f.data_idx(file)
     f.source_file_data[i].has_lazy_jsdoc = v
+}
+
+// node.EagerJSDoc(file): JSDoc nodes already parsed and cached in AstStore.
+fn eager_jsdoc(f: g.AstStore, node: g.NodeId) []g.NodeId from f {
+    if (node == g.NODE_ID_NONE or f.flags(node) & nf.NODE_FLAGS_HAS_JSDOC == 0) {
+        return f.list_items[0..0]
+    }
+    if (f.jsdoc_cache.get(node)) |list| {
+        return f.node_list_nodes(list)
+    }
+    return f.list_items[0..0]
+}
+
+fn set_node_jsdoc(inout f: g.AstStore, a: Allocator, node: g.NodeId, jsdocs: []g.NodeId) void {
+    const list = if (@len(jsdocs) > 0) f.new_node_list(a, jsdocs) else g.NODE_LIST_ID_NONE
+    f.jsdoc_cache.put(a, node, list)
 }
 
 fn for_each_child_source_file(f: g.AstStore, node: g.NodeId, v: fn(g.NodeId) bool) bool {
