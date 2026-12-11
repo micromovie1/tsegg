@@ -1,0 +1,25 @@
+SymbolFlagsAll=1073741823
+SymbolFlagsValue=111551
+SymbolFlagsType=788968
+SymbolFlagsFunctionScopedVariableExcludes=111550
+SymbolFlagsClassExcludes=899503
+SymbolFlagsInterfaceExcludes=788872
+SymbolFlagsValueModuleExcludes=110735
+SymbolFlagsExportDoesNotSupportDefaultModifier=4294967183
+CheckFlagsSynthetic=6
+CheckFlagsPartial=48
+FlowFlagsLabel=12
+FlowFlagsCondition=96
+esc |foo| |foo| |foo|
+esc |__foo| |__foo| |___foo|
+esc |___bar| |___bar| |____bar|
+esc |__call| |__call| |__call|
+esc |default| |default| |default|
+esc |export=| |export=| |export=|
+esc |__a__b| |__aþb| |__aþb|
+combined=528
+isExternalModule=true
+isExternalModuleNS=false
+sharedName=fn s1Flags=16 s5Flags=2097152
+switchEmpty=true
+switchNonEmpty=false

@@ -29,7 +29,7 @@ fn new_modifier_list(inout f: g.AstStore, a: Allocator, nodes: []g.NodeId) g.Nod
 // slices of diagnostics are spans of the program's DiagnosticStore).
 const SourceFileData = struct {
     symbol: g.SymbolId
-    locals: u32
+    locals: g.SymbolTableId
     next_container: g.NodeId
     facts: u32
 
@@ -44,6 +44,7 @@ const SourceFileData = struct {
     diagnostics: diag.Span
     js_diagnostics: diag.Span
     jsdoc_diagnostics: diag.Span
+    bind_diagnostics: diag.Span
     language_variant: languagevariant.LanguageVariant
     script_kind: scriptkind.ScriptKind
     is_declaration_file: bool
@@ -105,6 +106,7 @@ fn new_source_file(inout f: g.AstStore, a: Allocator, opts: parseoptions.SourceF
         .diagnostics = diag.empty_span(),
         .js_diagnostics = diag.empty_span(),
         .jsdoc_diagnostics = diag.empty_span(),
+        .bind_diagnostics = diag.empty_span(),
         .language_variant = languagevariant.LANGUAGE_VARIANT_STANDARD,
         .script_kind = scriptkind.SCRIPT_KIND_UNKNOWN,
         .is_declaration_file = false,
@@ -143,6 +145,11 @@ fn set_source_file_js_diagnostics(inout f: g.AstStore, file: g.NodeId, diagnosti
 fn set_source_file_jsdoc_diagnostics(inout f: g.AstStore, file: g.NodeId, diagnostics: diag.Span) void {
     const i = f.data_idx(file)
     f.source_file_data[i].jsdoc_diagnostics = diagnostics
+}
+
+fn set_source_file_bind_diagnostics(inout f: g.AstStore, file: g.NodeId, diagnostics: diag.Span) void {
+    const i = f.data_idx(file)
+    f.source_file_data[i].bind_diagnostics = diagnostics
 }
 
 fn set_source_file_has_lazy_jsdoc(inout f: g.AstStore, file: g.NodeId, v: bool) void {

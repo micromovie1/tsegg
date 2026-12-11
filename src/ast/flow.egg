@@ -1,0 +1,199 @@
+// Port of tsc/internal/ast/flow.go.
+// FlowNodes live in a FlowStore and are referred to by FlowNodeId (0 is nil),
+// as in PORTING.md (Memory: ids, not pointers).
+
+uses alloc
+
+const g = @import("ast_generated.egg")
+
+const FLOW_NODE_ID_NONE: g.FlowNodeId = 0
+
+const FlowFlags = distinct u32
+
+const FLOW_FLAGS_UNREACHABLE: FlowFlags = 1 << 0 // Unreachable code
+const FLOW_FLAGS_START: FlowFlags = 1 << 1 // Start of flow graph
+const FLOW_FLAGS_BRANCH_LABEL: FlowFlags = 1 << 2 // Non-looping junction
+const FLOW_FLAGS_LOOP_LABEL: FlowFlags = 1 << 3 // Looping junction
+const FLOW_FLAGS_ASSIGNMENT: FlowFlags = 1 << 4 // Assignment
+const FLOW_FLAGS_TRUE_CONDITION: FlowFlags = 1 << 5 // Condition known to be true
+const FLOW_FLAGS_FALSE_CONDITION: FlowFlags = 1 << 6 // Condition known to be false
+const FLOW_FLAGS_SWITCH_CLAUSE: FlowFlags = 1 << 7 // Switch statement clause
+const FLOW_FLAGS_ARRAY_MUTATION: FlowFlags = 1 << 8 // Potential array mutation
+const FLOW_FLAGS_CALL: FlowFlags = 1 << 9 // Potential assertion call
+const FLOW_FLAGS_REDUCE_LABEL: FlowFlags = 1 << 10 // Temporarily reduce antecedents of label
+const FLOW_FLAGS_REFERENCED: FlowFlags = 1 << 11 // Referenced as antecedent once
+const FLOW_FLAGS_SHARED: FlowFlags = 1 << 12 // Referenced as antecedent more than once
+const FLOW_FLAGS_LABEL: FlowFlags = FLOW_FLAGS_BRANCH_LABEL | FLOW_FLAGS_LOOP_LABEL
+const FLOW_FLAGS_CONDITION: FlowFlags = FLOW_FLAGS_TRUE_CONDITION | FLOW_FLAGS_FALSE_CONDITION
+
+const FlowListId = distinct u32
+const FLOW_LIST_ID_NONE: FlowListId = 0
+
+const FlowList = struct {
+    flow: g.FlowNodeId
+    next: FlowListId
+}
+
+const FlowSwitchClauseData = struct {
+    switch_statement: g.NodeId
+    clause_start: i32 // Start index of case/default clause range
+    clause_end: i32 // End index of case/default clause range
+
+    fn is_empty(self: FlowSwitchClauseData) bool {
+        return self.clause_start == self.clause_end
+    }
+}
+
+const FlowReduceLabelData = struct {
+    target: g.FlowNodeId // Target label
+    antecedents: FlowListId // Temporary antecedent list
+}
+
+const FlowNode = struct {
+    flags: FlowFlags
+    node: g.NodeId // Associated AST node
+    antecedent: g.FlowNodeId // Antecedent for all but FlowLabel
+    antecedents: FlowListId // Linked list of antecedents for FlowLabel
+    switch_clause: u32 // Index into FlowStore.switch_clauses (0 if none)
+    reduce_label: u32 // Index into FlowStore.reduce_labels (0 if none)
+}
+
+const FlowStore = struct {
+    nodes: Buf(FlowNode)
+    lists: Buf(FlowList)
+    switch_clauses: Buf(FlowSwitchClauseData)
+    reduce_labels: Buf(FlowReduceLabelData)
+
+    fn free(sink self: FlowStore, a: Allocator) void {
+        a.free(self.nodes)
+        a.free(self.lists)
+        a.free(self.switch_clauses)
+        a.free(self.reduce_labels)
+    }
+
+    fn new_flow_node(inout self: FlowStore, a: Allocator, flags_: FlowFlags) g.FlowNodeId {
+        return self.new_flow_node_ex(a, flags_, g.NODE_ID_NONE, FLOW_NODE_ID_NONE)
+    }
+
+    fn new_flow_node_ex(inout self: FlowStore, a: Allocator, flags_: FlowFlags, node_: g.NodeId, antecedent_: g.FlowNodeId) g.FlowNodeId {
+        const id = @as(g.FlowNodeId, @as(u32, @len(self.nodes)))
+        a.push(&self.nodes, FlowNode{
+            .flags = flags_,
+            .node = node_,
+            .antecedent = antecedent_,
+            .antecedents = FLOW_LIST_ID_NONE,
+            .switch_clause = 0,
+            .reduce_label = 0,
+        })
+        return id
+    }
+
+    fn new_flow_switch_clause(inout self: FlowStore, a: Allocator, antecedent_: g.FlowNodeId, switch_statement: g.NodeId, clause_start: i64, clause_end: i64) g.FlowNodeId {
+        const sc_idx = @as(u32, @len(self.switch_clauses))
+        a.push(&self.switch_clauses, FlowSwitchClauseData{
+            .switch_statement = switch_statement,
+            .clause_start = @as(i32, clause_start),
+            .clause_end = @as(i32, clause_end),
+        })
+        const id = @as(g.FlowNodeId, @as(u32, @len(self.nodes)))
+        a.push(&self.nodes, FlowNode{
+            .flags = FLOW_FLAGS_SWITCH_CLAUSE,
+            .node = g.NODE_ID_NONE,
+            .antecedent = antecedent_,
+            .antecedents = FLOW_LIST_ID_NONE,
+            .switch_clause = sc_idx,
+            .reduce_label = 0,
+        })
+        return id
+    }
+
+    fn new_flow_reduce_label(inout self: FlowStore, a: Allocator, target: g.FlowNodeId, antecedents_: FlowListId, antecedent_: g.FlowNodeId) g.FlowNodeId {
+        const rl_idx = @as(u32, @len(self.reduce_labels))
+        a.push(&self.reduce_labels, FlowReduceLabelData{
+            .target = target,
+            .antecedents = antecedents_,
+        })
+        const id = @as(g.FlowNodeId, @as(u32, @len(self.nodes)))
+        a.push(&self.nodes, FlowNode{
+            .flags = FLOW_FLAGS_REDUCE_LABEL,
+            .node = g.NODE_ID_NONE,
+            .antecedent = antecedent_,
+            .antecedents = FLOW_LIST_ID_NONE,
+            .switch_clause = 0,
+            .reduce_label = rl_idx,
+        })
+        return id
+    }
+
+    fn new_flow_list(inout self: FlowStore, a: Allocator, flow: g.FlowNodeId, next: FlowListId) FlowListId {
+        const id = @as(FlowListId, @as(u32, @len(self.lists)))
+        a.push(&self.lists, FlowList{ .flow = flow, .next = next })
+        return id
+    }
+
+    fn get(self: FlowStore, id: g.FlowNodeId) FlowNode {
+        return self.nodes[@as(i64, @as(u32, id))]
+    }
+
+    fn flags(self: FlowStore, id: g.FlowNodeId) FlowFlags {
+        return self.nodes[@as(i64, @as(u32, id))].flags
+    }
+
+    fn set_flags(inout self: FlowStore, id: g.FlowNodeId, v: FlowFlags) void {
+        self.nodes[@as(i64, @as(u32, id))].flags = v
+    }
+
+    fn node(self: FlowStore, id: g.FlowNodeId) g.NodeId {
+        return self.nodes[@as(i64, @as(u32, id))].node
+    }
+
+    fn antecedent(self: FlowStore, id: g.FlowNodeId) g.FlowNodeId {
+        return self.nodes[@as(i64, @as(u32, id))].antecedent
+    }
+
+    fn set_antecedent(inout self: FlowStore, id: g.FlowNodeId, v: g.FlowNodeId) void {
+        self.nodes[@as(i64, @as(u32, id))].antecedent = v
+    }
+
+    fn antecedents(self: FlowStore, id: g.FlowNodeId) FlowListId {
+        return self.nodes[@as(i64, @as(u32, id))].antecedents
+    }
+
+    fn set_antecedents(inout self: FlowStore, id: g.FlowNodeId, v: FlowListId) void {
+        self.nodes[@as(i64, @as(u32, id))].antecedents = v
+    }
+
+    fn list(self: FlowStore, id: FlowListId) FlowList {
+        return self.lists[@as(i64, @as(u32, id))]
+    }
+
+    fn switch_clause(self: FlowStore, id: g.FlowNodeId) FlowSwitchClauseData {
+        return self.switch_clauses[@as(i64, self.nodes[@as(i64, @as(u32, id))].switch_clause)]
+    }
+
+    fn reduce_label(self: FlowStore, id: g.FlowNodeId) FlowReduceLabelData {
+        return self.reduce_labels[@as(i64, self.nodes[@as(i64, @as(u32, id))].reduce_label)]
+    }
+}
+
+fn new_flow_store(a: Allocator) FlowStore {
+    var fs = FlowStore{
+        .nodes = .empty,
+        .lists = .empty,
+        .switch_clauses = .empty,
+        .reduce_labels = .empty,
+    }
+    // Index 0 of each buffer is nil.
+    a.push(&fs.nodes, FlowNode{
+        .flags = 0,
+        .node = g.NODE_ID_NONE,
+        .antecedent = FLOW_NODE_ID_NONE,
+        .antecedents = FLOW_LIST_ID_NONE,
+        .switch_clause = 0,
+        .reduce_label = 0,
+    })
+    a.push(&fs.lists, FlowList{ .flow = FLOW_NODE_ID_NONE, .next = FLOW_LIST_ID_NONE })
+    a.push(&fs.switch_clauses, FlowSwitchClauseData{ .switch_statement = g.NODE_ID_NONE, .clause_start = 0, .clause_end = 0 })
+    a.push(&fs.reduce_labels, FlowReduceLabelData{ .target = FLOW_NODE_ID_NONE, .antecedents = FLOW_LIST_ID_NONE })
+    return fs
+}
