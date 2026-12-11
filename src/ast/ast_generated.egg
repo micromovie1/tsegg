@@ -20,6 +20,7 @@ const NodeId = distinct u32
 const NodeListId = distinct u32
 const TextListId = distinct u32
 const SymbolId = distinct u32
+const SymbolTableId = distinct u32
 const FlowNodeId = distinct u32
 const TypeId = distinct u32
 
@@ -106,6 +107,7 @@ const WhileStatementData = struct {
 const ForStatementData = struct {
     flow_node: FlowNodeId
     statement: NodeId
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     initializer: NodeId
@@ -115,6 +117,7 @@ const ForStatementData = struct {
 
 const ForInOrOfStatementData = struct {
     flow_node: FlowNodeId
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     await_modifier: NodeId
@@ -154,6 +157,7 @@ const SwitchStatementData = struct {
 }
 
 const CaseBlockData = struct {
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     clauses: NodeListId
@@ -181,6 +185,7 @@ const TryStatementData = struct {
 }
 
 const CatchClauseData = struct {
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     variable_declaration: NodeId
@@ -204,6 +209,7 @@ const ExpressionStatementData = struct {
 
 const BlockData = struct {
     flow_node: FlowNodeId
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     statements: NodeListId
@@ -270,6 +276,7 @@ const FunctionDeclarationData = struct {
     symbol: SymbolId
     local_symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -288,6 +295,7 @@ const ClassDeclarationData = struct {
     symbol: SymbolId
     local_symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     name: NodeId
@@ -300,6 +308,7 @@ const ClassExpressionData = struct {
     symbol: SymbolId
     local_symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     name: NodeId
@@ -330,6 +339,7 @@ const TypeAliasDeclarationData = struct {
     symbol: SymbolId
     local_symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     name: NodeId
     type_parameters: NodeListId
@@ -432,6 +442,7 @@ const ExportSpecifierData = struct {
 
 const CallSignatureDeclarationData = struct {
     symbol: SymbolId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -441,6 +452,7 @@ const CallSignatureDeclarationData = struct {
 
 const ConstructSignatureDeclarationData = struct {
     symbol: SymbolId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -451,6 +463,7 @@ const ConstructSignatureDeclarationData = struct {
 const ConstructorDeclarationData = struct {
     symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -468,6 +481,7 @@ const GetAccessorDeclarationData = struct {
     modifiers: NodeListId
     name: NodeId
     postfix_token: NodeId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -485,6 +499,7 @@ const SetAccessorDeclarationData = struct {
     modifiers: NodeListId
     name: NodeId
     postfix_token: NodeId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -500,6 +515,7 @@ const SetAccessorDeclarationData = struct {
 const IndexSignatureDeclarationData = struct {
     symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -512,6 +528,7 @@ const MethodSignatureDeclarationData = struct {
     modifiers: NodeListId
     name: NodeId
     postfix_token: NodeId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -524,6 +541,7 @@ const MethodDeclarationData = struct {
     modifiers: NodeListId
     name: NodeId
     postfix_token: NodeId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -562,6 +580,7 @@ const SemicolonClassElementData = struct {
 const ClassStaticBlockDeclarationData = struct {
     symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     facts: u32
     body: NodeId
@@ -628,6 +647,7 @@ const YieldExpressionData = struct {
 const ArrowFunctionData = struct {
     symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -644,6 +664,7 @@ const ArrowFunctionData = struct {
 const FunctionExpressionData = struct {
     symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -816,6 +837,7 @@ const IntersectionTypeNodeData = struct {
 }
 
 const ConditionalTypeNodeData = struct {
+    locals: SymbolTableId
     next_container: NodeId
     check_type: NodeId
     extends_type: NodeId
@@ -882,6 +904,7 @@ const TypeQueryNodeData = struct {
 
 const MappedTypeNodeData = struct {
     symbol: SymbolId
+    locals: SymbolTableId
     next_container: NodeId
     readonly_token: NodeId
     type_parameter: NodeId
@@ -923,6 +946,7 @@ const ParenthesizedTypeNodeData = struct {
 const FunctionTypeNodeData = struct {
     symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -933,6 +957,7 @@ const FunctionTypeNodeData = struct {
 const ConstructorTypeNodeData = struct {
     symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -1197,6 +1222,7 @@ const JSDocTypedefTagData = struct {
 
 const JSDocSignatureData = struct {
     symbol: SymbolId
+    locals: SymbolTableId
     next_container: NodeId
     type_parameters: NodeListId
     parameters: NodeListId
@@ -1213,6 +1239,7 @@ const ModuleDeclarationData = struct {
     symbol: SymbolId
     local_symbol: SymbolId
     modifiers: NodeListId
+    locals: SymbolTableId
     next_container: NodeId
     asterisk_token: NodeId
     body: NodeId
@@ -2270,7 +2297,7 @@ const AstStore = struct {
 
     fn new_for_statement(inout self: AstStore, a: Allocator, initializer: NodeId, condition: NodeId, incrementor: NodeId, statement: NodeId) NodeId {
         const idx = @as(u32, @len(self.for_statement_data))
-        a.push(&self.for_statement_data, ForStatementData{ .flow_node = 0, .statement = statement, .next_container = 0, .facts = 0, .initializer = initializer, .condition = condition, .incrementor = incrementor })
+        a.push(&self.for_statement_data, ForStatementData{ .flow_node = 0, .statement = statement, .locals = 0, .next_container = 0, .facts = 0, .initializer = initializer, .condition = condition, .incrementor = incrementor })
         return self.new_node(a, kind_gen.KIND_FOR_STATEMENT, idx)
     }
 
@@ -2289,6 +2316,11 @@ const AstStore = struct {
     fn set_for_statement_statement(inout self: AstStore, id: NodeId, v: NodeId) void {
         const i = self.data_idx(id)
         self.for_statement_data[i].statement = v
+    }
+
+    fn set_for_statement_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.for_statement_data[i].locals = v
     }
 
     fn set_for_statement_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -2330,7 +2362,7 @@ const AstStore = struct {
             }
         }
         const idx = @as(u32, @len(self.for_in_or_of_statement_data))
-        a.push(&self.for_in_or_of_statement_data, ForInOrOfStatementData{ .flow_node = 0, .next_container = 0, .facts = 0, .await_modifier = await_modifier, .initializer = initializer, .expression = expression, .statement = statement })
+        a.push(&self.for_in_or_of_statement_data, ForInOrOfStatementData{ .flow_node = 0, .locals = 0, .next_container = 0, .facts = 0, .await_modifier = await_modifier, .initializer = initializer, .expression = expression, .statement = statement })
         return self.new_node(a, kind, idx)
     }
 
@@ -2347,6 +2379,11 @@ const AstStore = struct {
     fn set_for_in_or_of_statement_flow_node(inout self: AstStore, id: NodeId, v: FlowNodeId) void {
         const i = self.data_idx(id)
         self.for_in_or_of_statement_data[i].flow_node = v
+    }
+
+    fn set_for_in_or_of_statement_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.for_in_or_of_statement_data[i].locals = v
     }
 
     fn set_for_in_or_of_statement_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -2561,7 +2598,7 @@ const AstStore = struct {
 
     fn new_case_block(inout self: AstStore, a: Allocator, clauses: NodeListId) NodeId {
         const idx = @as(u32, @len(self.case_block_data))
-        a.push(&self.case_block_data, CaseBlockData{ .next_container = 0, .facts = 0, .clauses = clauses })
+        a.push(&self.case_block_data, CaseBlockData{ .locals = 0, .next_container = 0, .facts = 0, .clauses = clauses })
         return self.new_node(a, kind_gen.KIND_CASE_BLOCK, idx)
     }
 
@@ -2570,6 +2607,11 @@ const AstStore = struct {
             @panic("Invalid node cast to CaseBlock")
         }
         return self.case_block_data[self.data_idx(id)]
+    }
+
+    fn set_case_block_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.case_block_data[i].locals = v
     }
 
     fn set_case_block_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -2725,7 +2767,7 @@ const AstStore = struct {
 
     fn new_catch_clause(inout self: AstStore, a: Allocator, variable_declaration: NodeId, block: NodeId) NodeId {
         const idx = @as(u32, @len(self.catch_clause_data))
-        a.push(&self.catch_clause_data, CatchClauseData{ .next_container = 0, .facts = 0, .variable_declaration = variable_declaration, .block = block })
+        a.push(&self.catch_clause_data, CatchClauseData{ .locals = 0, .next_container = 0, .facts = 0, .variable_declaration = variable_declaration, .block = block })
         return self.new_node(a, kind_gen.KIND_CATCH_CLAUSE, idx)
     }
 
@@ -2734,6 +2776,11 @@ const AstStore = struct {
             @panic("Invalid node cast to CatchClause")
         }
         return self.catch_clause_data[self.data_idx(id)]
+    }
+
+    fn set_catch_clause_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.catch_clause_data[i].locals = v
     }
 
     fn set_catch_clause_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -2851,7 +2898,7 @@ const AstStore = struct {
 
     fn new_block(inout self: AstStore, a: Allocator, statements: NodeListId, multi_line: bool) NodeId {
         const idx = @as(u32, @len(self.block_data))
-        a.push(&self.block_data, BlockData{ .flow_node = 0, .next_container = 0, .facts = 0, .statements = statements, .multi_line = multi_line })
+        a.push(&self.block_data, BlockData{ .flow_node = 0, .locals = 0, .next_container = 0, .facts = 0, .statements = statements, .multi_line = multi_line })
         return self.new_node(a, kind_gen.KIND_BLOCK, idx)
     }
 
@@ -2865,6 +2912,11 @@ const AstStore = struct {
     fn set_block_flow_node(inout self: AstStore, id: NodeId, v: FlowNodeId) void {
         const i = self.data_idx(id)
         self.block_data[i].flow_node = v
+    }
+
+    fn set_block_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.block_data[i].locals = v
     }
 
     fn set_block_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -3213,7 +3265,7 @@ const AstStore = struct {
 
     fn new_function_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, asterisk_token: NodeId, name: NodeId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId, full_signature: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.function_declaration_data))
-        a.push(&self.function_declaration_data, FunctionDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = asterisk_token, .body = body, .end_flow_node = 0, .facts = 0, .name = name, .return_flow_node = 0 })
+        a.push(&self.function_declaration_data, FunctionDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = asterisk_token, .body = body, .end_flow_node = 0, .facts = 0, .name = name, .return_flow_node = 0 })
         return self.new_node(a, kind_gen.KIND_FUNCTION_DECLARATION, idx)
     }
 
@@ -3242,6 +3294,11 @@ const AstStore = struct {
     fn set_function_declaration_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.function_declaration_data[i].modifiers = v
+    }
+
+    fn set_function_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.function_declaration_data[i].locals = v
     }
 
     fn set_function_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -3307,7 +3364,7 @@ const AstStore = struct {
 
     fn new_class_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, name: NodeId, type_parameters: NodeListId, heritage_clauses: NodeListId, members: NodeListId) NodeId {
         const idx = @as(u32, @len(self.class_declaration_data))
-        a.push(&self.class_declaration_data, ClassDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .next_container = 0, .facts = 0, .name = name, .type_parameters = type_parameters, .heritage_clauses = heritage_clauses, .members = members })
+        a.push(&self.class_declaration_data, ClassDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .facts = 0, .name = name, .type_parameters = type_parameters, .heritage_clauses = heritage_clauses, .members = members })
         return self.new_node(a, kind_gen.KIND_CLASS_DECLARATION, idx)
     }
 
@@ -3336,6 +3393,11 @@ const AstStore = struct {
     fn set_class_declaration_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.class_declaration_data[i].modifiers = v
+    }
+
+    fn set_class_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.class_declaration_data[i].locals = v
     }
 
     fn set_class_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -3376,7 +3438,7 @@ const AstStore = struct {
 
     fn new_class_expression(inout self: AstStore, a: Allocator, modifiers: NodeListId, name: NodeId, type_parameters: NodeListId, heritage_clauses: NodeListId, members: NodeListId) NodeId {
         const idx = @as(u32, @len(self.class_expression_data))
-        a.push(&self.class_expression_data, ClassExpressionData{ .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .next_container = 0, .facts = 0, .name = name, .type_parameters = type_parameters, .heritage_clauses = heritage_clauses, .members = members })
+        a.push(&self.class_expression_data, ClassExpressionData{ .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .facts = 0, .name = name, .type_parameters = type_parameters, .heritage_clauses = heritage_clauses, .members = members })
         return self.new_node(a, kind_gen.KIND_CLASS_EXPRESSION, idx)
     }
 
@@ -3400,6 +3462,11 @@ const AstStore = struct {
     fn set_class_expression_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.class_expression_data[i].modifiers = v
+    }
+
+    fn set_class_expression_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.class_expression_data[i].locals = v
     }
 
     fn set_class_expression_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -3533,13 +3600,13 @@ const AstStore = struct {
 
     fn new_type_alias_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, name: NodeId, type_parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.type_alias_declaration_data))
-        a.push(&self.type_alias_declaration_data, TypeAliasDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .next_container = 0, .name = name, .type_parameters = type_parameters, .type_ = type_node })
+        a.push(&self.type_alias_declaration_data, TypeAliasDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .name = name, .type_parameters = type_parameters, .type_ = type_node })
         return self.new_node(a, kind_gen.KIND_TYPE_ALIAS_DECLARATION, idx)
     }
 
     fn new_js_type_alias_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, name: NodeId, type_parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.type_alias_declaration_data))
-        a.push(&self.type_alias_declaration_data, TypeAliasDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .next_container = 0, .name = name, .type_parameters = type_parameters, .type_ = type_node })
+        a.push(&self.type_alias_declaration_data, TypeAliasDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .name = name, .type_parameters = type_parameters, .type_ = type_node })
         return self.new_node(a, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION, idx)
     }
 
@@ -3571,6 +3638,11 @@ const AstStore = struct {
     fn set_type_alias_declaration_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.type_alias_declaration_data[i].modifiers = v
+    }
+
+    fn set_type_alias_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.type_alias_declaration_data[i].locals = v
     }
 
     fn set_type_alias_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4144,7 +4216,7 @@ const AstStore = struct {
 
     fn new_call_signature_declaration(inout self: AstStore, a: Allocator, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.call_signature_declaration_data))
-        a.push(&self.call_signature_declaration_data, CallSignatureDeclarationData{ .symbol = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
+        a.push(&self.call_signature_declaration_data, CallSignatureDeclarationData{ .symbol = 0, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
         return self.new_node(a, kind_gen.KIND_CALL_SIGNATURE, idx)
     }
 
@@ -4158,6 +4230,11 @@ const AstStore = struct {
     fn set_call_signature_declaration_symbol(inout self: AstStore, id: NodeId, v: SymbolId) void {
         const i = self.data_idx(id)
         self.call_signature_declaration_data[i].symbol = v
+    }
+
+    fn set_call_signature_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.call_signature_declaration_data[i].locals = v
     }
 
     fn set_call_signature_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4193,7 +4270,7 @@ const AstStore = struct {
 
     fn new_construct_signature_declaration(inout self: AstStore, a: Allocator, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.construct_signature_declaration_data))
-        a.push(&self.construct_signature_declaration_data, ConstructSignatureDeclarationData{ .symbol = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
+        a.push(&self.construct_signature_declaration_data, ConstructSignatureDeclarationData{ .symbol = 0, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
         return self.new_node(a, kind_gen.KIND_CONSTRUCT_SIGNATURE, idx)
     }
 
@@ -4207,6 +4284,11 @@ const AstStore = struct {
     fn set_construct_signature_declaration_symbol(inout self: AstStore, id: NodeId, v: SymbolId) void {
         const i = self.data_idx(id)
         self.construct_signature_declaration_data[i].symbol = v
+    }
+
+    fn set_construct_signature_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.construct_signature_declaration_data[i].locals = v
     }
 
     fn set_construct_signature_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4242,7 +4324,7 @@ const AstStore = struct {
 
     fn new_constructor_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId, full_signature: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.constructor_declaration_data))
-        a.push(&self.constructor_declaration_data, ConstructorDeclarationData{ .symbol = 0, .modifiers = modifiers, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .facts = 0, .return_flow_node = 0 })
+        a.push(&self.constructor_declaration_data, ConstructorDeclarationData{ .symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .facts = 0, .return_flow_node = 0 })
         return self.new_node(a, kind_gen.KIND_CONSTRUCTOR, idx)
     }
 
@@ -4261,6 +4343,11 @@ const AstStore = struct {
     fn set_constructor_declaration_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.constructor_declaration_data[i].modifiers = v
+    }
+
+    fn set_constructor_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.constructor_declaration_data[i].locals = v
     }
 
     fn set_constructor_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4321,7 +4408,7 @@ const AstStore = struct {
 
     fn new_get_accessor_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, name: NodeId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId, full_signature: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.get_accessor_declaration_data))
-        a.push(&self.get_accessor_declaration_data, GetAccessorDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0 })
+        a.push(&self.get_accessor_declaration_data, GetAccessorDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = 0, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0 })
         return self.new_node(a, kind_gen.KIND_GET_ACCESSOR, idx)
     }
 
@@ -4350,6 +4437,11 @@ const AstStore = struct {
     fn set_get_accessor_declaration_postfix_token(inout self: AstStore, id: NodeId, v: NodeId) void {
         const i = self.data_idx(id)
         self.get_accessor_declaration_data[i].postfix_token = v
+    }
+
+    fn set_get_accessor_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.get_accessor_declaration_data[i].locals = v
     }
 
     fn set_get_accessor_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4410,7 +4502,7 @@ const AstStore = struct {
 
     fn new_set_accessor_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, name: NodeId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId, full_signature: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.set_accessor_declaration_data))
-        a.push(&self.set_accessor_declaration_data, SetAccessorDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0 })
+        a.push(&self.set_accessor_declaration_data, SetAccessorDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = 0, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0 })
         return self.new_node(a, kind_gen.KIND_SET_ACCESSOR, idx)
     }
 
@@ -4439,6 +4531,11 @@ const AstStore = struct {
     fn set_set_accessor_declaration_postfix_token(inout self: AstStore, id: NodeId, v: NodeId) void {
         const i = self.data_idx(id)
         self.set_accessor_declaration_data[i].postfix_token = v
+    }
+
+    fn set_set_accessor_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.set_accessor_declaration_data[i].locals = v
     }
 
     fn set_set_accessor_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4499,7 +4596,7 @@ const AstStore = struct {
 
     fn new_index_signature_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.index_signature_declaration_data))
-        a.push(&self.index_signature_declaration_data, IndexSignatureDeclarationData{ .symbol = 0, .modifiers = modifiers, .next_container = 0, .type_parameters = 0, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
+        a.push(&self.index_signature_declaration_data, IndexSignatureDeclarationData{ .symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .type_parameters = 0, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
         return self.new_node(a, kind_gen.KIND_INDEX_SIGNATURE, idx)
     }
 
@@ -4518,6 +4615,11 @@ const AstStore = struct {
     fn set_index_signature_declaration_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.index_signature_declaration_data[i].modifiers = v
+    }
+
+    fn set_index_signature_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.index_signature_declaration_data[i].locals = v
     }
 
     fn set_index_signature_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4553,7 +4655,7 @@ const AstStore = struct {
 
     fn new_method_signature_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, name: NodeId, postfix_token: NodeId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.method_signature_declaration_data))
-        a.push(&self.method_signature_declaration_data, MethodSignatureDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = postfix_token, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
+        a.push(&self.method_signature_declaration_data, MethodSignatureDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = postfix_token, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
         return self.new_node(a, kind_gen.KIND_METHOD_SIGNATURE, idx)
     }
 
@@ -4582,6 +4684,11 @@ const AstStore = struct {
     fn set_method_signature_declaration_postfix_token(inout self: AstStore, id: NodeId, v: NodeId) void {
         const i = self.data_idx(id)
         self.method_signature_declaration_data[i].postfix_token = v
+    }
+
+    fn set_method_signature_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.method_signature_declaration_data[i].locals = v
     }
 
     fn set_method_signature_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4617,7 +4724,7 @@ const AstStore = struct {
 
     fn new_method_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, asterisk_token: NodeId, name: NodeId, postfix_token: NodeId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId, full_signature: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.method_declaration_data))
-        a.push(&self.method_declaration_data, MethodDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = postfix_token, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = asterisk_token, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0 })
+        a.push(&self.method_declaration_data, MethodDeclarationData{ .symbol = 0, .modifiers = modifiers, .name = name, .postfix_token = postfix_token, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = asterisk_token, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0 })
         return self.new_node(a, kind_gen.KIND_METHOD_DECLARATION, idx)
     }
 
@@ -4646,6 +4753,11 @@ const AstStore = struct {
     fn set_method_declaration_postfix_token(inout self: AstStore, id: NodeId, v: NodeId) void {
         const i = self.data_idx(id)
         self.method_declaration_data[i].postfix_token = v
+    }
+
+    fn set_method_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.method_declaration_data[i].locals = v
     }
 
     fn set_method_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -4833,7 +4945,7 @@ const AstStore = struct {
 
     fn new_class_static_block_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.class_static_block_declaration_data))
-        a.push(&self.class_static_block_declaration_data, ClassStaticBlockDeclarationData{ .symbol = 0, .modifiers = modifiers, .next_container = 0, .facts = 0, .body = body, .return_flow_node = 0 })
+        a.push(&self.class_static_block_declaration_data, ClassStaticBlockDeclarationData{ .symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .facts = 0, .body = body, .return_flow_node = 0 })
         return self.new_node(a, kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION, idx)
     }
 
@@ -4852,6 +4964,11 @@ const AstStore = struct {
     fn set_class_static_block_declaration_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.class_static_block_declaration_data[i].modifiers = v
+    }
+
+    fn set_class_static_block_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.class_static_block_declaration_data[i].locals = v
     }
 
     fn set_class_static_block_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -5238,7 +5355,7 @@ const AstStore = struct {
 
     fn new_arrow_function(inout self: AstStore, a: Allocator, modifiers: NodeListId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId, full_signature: NodeId, equals_greater_than_token: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.arrow_function_data))
-        a.push(&self.arrow_function_data, ArrowFunctionData{ .symbol = 0, .modifiers = modifiers, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0, .equals_greater_than_token = equals_greater_than_token })
+        a.push(&self.arrow_function_data, ArrowFunctionData{ .symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = 0, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0, .equals_greater_than_token = equals_greater_than_token })
         return self.new_node(a, kind_gen.KIND_ARROW_FUNCTION, idx)
     }
 
@@ -5257,6 +5374,11 @@ const AstStore = struct {
     fn set_arrow_function_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.arrow_function_data[i].modifiers = v
+    }
+
+    fn set_arrow_function_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.arrow_function_data[i].locals = v
     }
 
     fn set_arrow_function_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -5322,7 +5444,7 @@ const AstStore = struct {
 
     fn new_function_expression(inout self: AstStore, a: Allocator, modifiers: NodeListId, asterisk_token: NodeId, name: NodeId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId, full_signature: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.function_expression_data))
-        a.push(&self.function_expression_data, FunctionExpressionData{ .symbol = 0, .modifiers = modifiers, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = asterisk_token, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0, .name = name, .return_flow_node = 0 })
+        a.push(&self.function_expression_data, FunctionExpressionData{ .symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = full_signature, .asterisk_token = asterisk_token, .body = body, .end_flow_node = 0, .flow_node = 0, .facts = 0, .name = name, .return_flow_node = 0 })
         return self.new_node(a, kind_gen.KIND_FUNCTION_EXPRESSION, idx)
     }
 
@@ -5341,6 +5463,11 @@ const AstStore = struct {
     fn set_function_expression_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.function_expression_data[i].modifiers = v
+    }
+
+    fn set_function_expression_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.function_expression_data[i].locals = v
     }
 
     fn set_function_expression_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -6333,7 +6460,7 @@ const AstStore = struct {
 
     fn new_conditional_type_node(inout self: AstStore, a: Allocator, check_type: NodeId, extends_type: NodeId, true_type: NodeId, false_type: NodeId) NodeId {
         const idx = @as(u32, @len(self.conditional_type_node_data))
-        a.push(&self.conditional_type_node_data, ConditionalTypeNodeData{ .next_container = 0, .check_type = check_type, .extends_type = extends_type, .true_type = true_type, .false_type = false_type })
+        a.push(&self.conditional_type_node_data, ConditionalTypeNodeData{ .locals = 0, .next_container = 0, .check_type = check_type, .extends_type = extends_type, .true_type = true_type, .false_type = false_type })
         return self.new_node(a, kind_gen.KIND_CONDITIONAL_TYPE, idx)
     }
 
@@ -6342,6 +6469,11 @@ const AstStore = struct {
             @panic("Invalid node cast to ConditionalTypeNode")
         }
         return self.conditional_type_node_data[self.data_idx(id)]
+    }
+
+    fn set_conditional_type_node_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.conditional_type_node_data[i].locals = v
     }
 
     fn set_conditional_type_node_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -6716,7 +6848,7 @@ const AstStore = struct {
 
     fn new_mapped_type_node(inout self: AstStore, a: Allocator, readonly_token: NodeId, type_parameter: NodeId, name_type: NodeId, question_token: NodeId, type_node: NodeId, members: NodeListId) NodeId {
         const idx = @as(u32, @len(self.mapped_type_node_data))
-        a.push(&self.mapped_type_node_data, MappedTypeNodeData{ .symbol = 0, .next_container = 0, .readonly_token = readonly_token, .type_parameter = type_parameter, .name_type = name_type, .question_token = question_token, .type_ = type_node, .members = members })
+        a.push(&self.mapped_type_node_data, MappedTypeNodeData{ .symbol = 0, .locals = 0, .next_container = 0, .readonly_token = readonly_token, .type_parameter = type_parameter, .name_type = name_type, .question_token = question_token, .type_ = type_node, .members = members })
         return self.new_node(a, kind_gen.KIND_MAPPED_TYPE, idx)
     }
 
@@ -6730,6 +6862,11 @@ const AstStore = struct {
     fn set_mapped_type_node_symbol(inout self: AstStore, id: NodeId, v: SymbolId) void {
         const i = self.data_idx(id)
         self.mapped_type_node_data[i].symbol = v
+    }
+
+    fn set_mapped_type_node_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.mapped_type_node_data[i].locals = v
     }
 
     fn set_mapped_type_node_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -6944,7 +7081,7 @@ const AstStore = struct {
 
     fn new_function_type_node(inout self: AstStore, a: Allocator, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.function_type_node_data))
-        a.push(&self.function_type_node_data, FunctionTypeNodeData{ .symbol = 0, .modifiers = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
+        a.push(&self.function_type_node_data, FunctionTypeNodeData{ .symbol = 0, .modifiers = 0, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
         return self.new_node(a, kind_gen.KIND_FUNCTION_TYPE, idx)
     }
 
@@ -6963,6 +7100,11 @@ const AstStore = struct {
     fn set_function_type_node_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.function_type_node_data[i].modifiers = v
+    }
+
+    fn set_function_type_node_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.function_type_node_data[i].locals = v
     }
 
     fn set_function_type_node_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -6998,7 +7140,7 @@ const AstStore = struct {
 
     fn new_constructor_type_node(inout self: AstStore, a: Allocator, modifiers: NodeListId, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.constructor_type_node_data))
-        a.push(&self.constructor_type_node_data, ConstructorTypeNodeData{ .symbol = 0, .modifiers = modifiers, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
+        a.push(&self.constructor_type_node_data, ConstructorTypeNodeData{ .symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
         return self.new_node(a, kind_gen.KIND_CONSTRUCTOR_TYPE, idx)
     }
 
@@ -7017,6 +7159,11 @@ const AstStore = struct {
     fn set_constructor_type_node_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.constructor_type_node_data[i].modifiers = v
+    }
+
+    fn set_constructor_type_node_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.constructor_type_node_data[i].locals = v
     }
 
     fn set_constructor_type_node_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -8541,7 +8688,7 @@ const AstStore = struct {
 
     fn new_jsdoc_signature(inout self: AstStore, a: Allocator, type_parameters: NodeListId, parameters: NodeListId, type_node: NodeId) NodeId {
         const idx = @as(u32, @len(self.jsdoc_signature_data))
-        a.push(&self.jsdoc_signature_data, JSDocSignatureData{ .symbol = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
+        a.push(&self.jsdoc_signature_data, JSDocSignatureData{ .symbol = 0, .locals = 0, .next_container = 0, .type_parameters = type_parameters, .parameters = parameters, .type_ = type_node, .full_signature = 0 })
         return self.new_node(a, kind_gen.KIND_JSDOC_SIGNATURE, idx)
     }
 
@@ -8555,6 +8702,11 @@ const AstStore = struct {
     fn set_jsdoc_signature_symbol(inout self: AstStore, id: NodeId, v: SymbolId) void {
         const i = self.data_idx(id)
         self.jsdoc_signature_data[i].symbol = v
+    }
+
+    fn set_jsdoc_signature_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.jsdoc_signature_data[i].locals = v
     }
 
     fn set_jsdoc_signature_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -8627,7 +8779,7 @@ const AstStore = struct {
 
     fn new_module_declaration(inout self: AstStore, a: Allocator, modifiers: NodeListId, keyword: kind_gen.Kind, name: NodeId, attributes: NodeId, body: NodeId) NodeId {
         const idx = @as(u32, @len(self.module_declaration_data))
-        a.push(&self.module_declaration_data, ModuleDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .next_container = 0, .asterisk_token = 0, .body = body, .end_flow_node = 0, .facts = 0, .keyword = keyword, .name = name, .attributes = attributes })
+        a.push(&self.module_declaration_data, ModuleDeclarationData{ .flow_node = 0, .symbol = 0, .local_symbol = 0, .modifiers = modifiers, .locals = 0, .next_container = 0, .asterisk_token = 0, .body = body, .end_flow_node = 0, .facts = 0, .keyword = keyword, .name = name, .attributes = attributes })
         return self.new_node(a, kind_gen.KIND_MODULE_DECLARATION, idx)
     }
 
@@ -8656,6 +8808,11 @@ const AstStore = struct {
     fn set_module_declaration_modifiers(inout self: AstStore, id: NodeId, v: NodeListId) void {
         const i = self.data_idx(id)
         self.module_declaration_data[i].modifiers = v
+    }
+
+    fn set_module_declaration_locals(inout self: AstStore, id: NodeId, v: SymbolTableId) void {
+        const i = self.data_idx(id)
+        self.module_declaration_data[i].locals = v
     }
 
     fn set_module_declaration_next_container(inout self: AstStore, id: NodeId, v: NodeId) void {
@@ -11176,6 +11333,1198 @@ const AstStore = struct {
             }
             kind_gen.KIND_TYPE_PARAMETER => {
                 self.set_type_parameter_declaration_modifiers(n, modifiers)
+            }
+            else => {
+                return
+            }
+        }
+    }
+
+    fn symbol(self: AstStore, n: NodeId) SymbolId {
+        switch (self.kind(n)) {
+            kind_gen.KIND_VARIABLE_DECLARATION => {
+                return self.variable_declaration(n).symbol
+            }
+            kind_gen.KIND_PARAMETER => {
+                return self.parameter_declaration(n).symbol
+            }
+            kind_gen.KIND_BINDING_ELEMENT => {
+                return self.binding_element(n).symbol
+            }
+            kind_gen.KIND_MISSING_DECLARATION => {
+                return self.missing_declaration(n).symbol
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                return self.function_declaration(n).symbol
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                return self.class_declaration(n).symbol
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                return self.class_expression(n).symbol
+            }
+            kind_gen.KIND_INTERFACE_DECLARATION => {
+                return self.interface_declaration(n).symbol
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                return self.type_alias_declaration(n).symbol
+            }
+            kind_gen.KIND_ENUM_MEMBER => {
+                return self.enum_member(n).symbol
+            }
+            kind_gen.KIND_ENUM_DECLARATION => {
+                return self.enum_declaration(n).symbol
+            }
+            kind_gen.KIND_NOT_EMITTED_TYPE_ELEMENT => {
+                return self.not_emitted_type_element(n).symbol
+            }
+            kind_gen.KIND_IMPORT_DECLARATION, kind_gen.KIND_JS_IMPORT_DECLARATION => {
+                return self.import_declaration(n).symbol
+            }
+            kind_gen.KIND_NAMESPACE_IMPORT => {
+                return self.namespace_import(n).symbol
+            }
+            kind_gen.KIND_EXPORT_ASSIGNMENT => {
+                return self.export_assignment(n).symbol
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT_DECLARATION => {
+                return self.namespace_export_declaration(n).symbol
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT => {
+                return self.namespace_export(n).symbol
+            }
+            kind_gen.KIND_EXPORT_SPECIFIER => {
+                return self.export_specifier(n).symbol
+            }
+            kind_gen.KIND_CALL_SIGNATURE => {
+                return self.call_signature_declaration(n).symbol
+            }
+            kind_gen.KIND_CONSTRUCT_SIGNATURE => {
+                return self.construct_signature_declaration(n).symbol
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                return self.constructor_declaration(n).symbol
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                return self.get_accessor_declaration(n).symbol
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                return self.set_accessor_declaration(n).symbol
+            }
+            kind_gen.KIND_INDEX_SIGNATURE => {
+                return self.index_signature_declaration(n).symbol
+            }
+            kind_gen.KIND_METHOD_SIGNATURE => {
+                return self.method_signature_declaration(n).symbol
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                return self.method_declaration(n).symbol
+            }
+            kind_gen.KIND_PROPERTY_SIGNATURE => {
+                return self.property_signature_declaration(n).symbol
+            }
+            kind_gen.KIND_PROPERTY_DECLARATION => {
+                return self.property_declaration(n).symbol
+            }
+            kind_gen.KIND_SEMICOLON_CLASS_ELEMENT => {
+                return self.semicolon_class_element(n).symbol
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                return self.class_static_block_declaration(n).symbol
+            }
+            kind_gen.KIND_NO_SUBSTITUTION_TEMPLATE_LITERAL => {
+                return self.no_substitution_template_literal(n).symbol
+            }
+            kind_gen.KIND_BINARY_EXPRESSION => {
+                return self.binary_expression(n).symbol
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                return self.arrow_function(n).symbol
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                return self.function_expression(n).symbol
+            }
+            kind_gen.KIND_CALL_EXPRESSION => {
+                return self.call_expression(n).symbol
+            }
+            kind_gen.KIND_OBJECT_LITERAL_EXPRESSION => {
+                return self.object_literal_expression(n).symbol
+            }
+            kind_gen.KIND_SPREAD_ASSIGNMENT => {
+                return self.spread_assignment(n).symbol
+            }
+            kind_gen.KIND_PROPERTY_ASSIGNMENT => {
+                return self.property_assignment(n).symbol
+            }
+            kind_gen.KIND_SHORTHAND_PROPERTY_ASSIGNMENT => {
+                return self.shorthand_property_assignment(n).symbol
+            }
+            kind_gen.KIND_MAPPED_TYPE => {
+                return self.mapped_type_node(n).symbol
+            }
+            kind_gen.KIND_TYPE_LITERAL => {
+                return self.type_literal_node(n).symbol
+            }
+            kind_gen.KIND_NAMED_TUPLE_MEMBER => {
+                return self.named_tuple_member(n).symbol
+            }
+            kind_gen.KIND_FUNCTION_TYPE => {
+                return self.function_type_node(n).symbol
+            }
+            kind_gen.KIND_CONSTRUCTOR_TYPE => {
+                return self.constructor_type_node(n).symbol
+            }
+            kind_gen.KIND_JSX_ATTRIBUTES => {
+                return self.jsx_attributes(n).symbol
+            }
+            kind_gen.KIND_JSX_ATTRIBUTE => {
+                return self.jsx_attribute(n).symbol
+            }
+            kind_gen.KIND_JSX_SPREAD_ATTRIBUTE => {
+                return self.jsx_spread_attribute(n).symbol
+            }
+            kind_gen.KIND_JSDOC_SIGNATURE => {
+                return self.jsdoc_signature(n).symbol
+            }
+            kind_gen.KIND_SOURCE_FILE => {
+                return self.source_file(n).symbol
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                return self.module_declaration(n).symbol
+            }
+            kind_gen.KIND_IMPORT_EQUALS_DECLARATION => {
+                return self.import_equals_declaration(n).symbol
+            }
+            kind_gen.KIND_EXPORT_DECLARATION => {
+                return self.export_declaration(n).symbol
+            }
+            kind_gen.KIND_IMPORT_CLAUSE => {
+                return self.import_clause(n).symbol
+            }
+            kind_gen.KIND_IMPORT_SPECIFIER => {
+                return self.import_specifier(n).symbol
+            }
+            kind_gen.KIND_TYPE_PARAMETER => {
+                return self.type_parameter_declaration(n).symbol
+            }
+            kind_gen.KIND_JSDOC_TYPE_LITERAL => {
+                return self.jsdoc_type_literal(n).symbol
+            }
+            else => {
+                return 0
+            }
+        }
+    }
+
+    fn set_symbol(inout self: AstStore, n: NodeId, v: SymbolId) void {
+        switch (self.kind(n)) {
+            kind_gen.KIND_VARIABLE_DECLARATION => {
+                self.set_variable_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_PARAMETER => {
+                self.set_parameter_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_BINDING_ELEMENT => {
+                self.set_binding_element_symbol(n, v)
+            }
+            kind_gen.KIND_MISSING_DECLARATION => {
+                self.set_missing_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                self.set_function_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                self.set_class_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                self.set_class_expression_symbol(n, v)
+            }
+            kind_gen.KIND_INTERFACE_DECLARATION => {
+                self.set_interface_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                self.set_type_alias_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_ENUM_MEMBER => {
+                self.set_enum_member_symbol(n, v)
+            }
+            kind_gen.KIND_ENUM_DECLARATION => {
+                self.set_enum_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_NOT_EMITTED_TYPE_ELEMENT => {
+                self.set_not_emitted_type_element_symbol(n, v)
+            }
+            kind_gen.KIND_IMPORT_DECLARATION, kind_gen.KIND_JS_IMPORT_DECLARATION => {
+                self.set_import_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_NAMESPACE_IMPORT => {
+                self.set_namespace_import_symbol(n, v)
+            }
+            kind_gen.KIND_EXPORT_ASSIGNMENT => {
+                self.set_export_assignment_symbol(n, v)
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT_DECLARATION => {
+                self.set_namespace_export_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT => {
+                self.set_namespace_export_symbol(n, v)
+            }
+            kind_gen.KIND_EXPORT_SPECIFIER => {
+                self.set_export_specifier_symbol(n, v)
+            }
+            kind_gen.KIND_CALL_SIGNATURE => {
+                self.set_call_signature_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_CONSTRUCT_SIGNATURE => {
+                self.set_construct_signature_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                self.set_constructor_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                self.set_get_accessor_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                self.set_set_accessor_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_INDEX_SIGNATURE => {
+                self.set_index_signature_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_METHOD_SIGNATURE => {
+                self.set_method_signature_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                self.set_method_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_PROPERTY_SIGNATURE => {
+                self.set_property_signature_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_PROPERTY_DECLARATION => {
+                self.set_property_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_SEMICOLON_CLASS_ELEMENT => {
+                self.set_semicolon_class_element_symbol(n, v)
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                self.set_class_static_block_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_NO_SUBSTITUTION_TEMPLATE_LITERAL => {
+                self.set_no_substitution_template_literal_symbol(n, v)
+            }
+            kind_gen.KIND_BINARY_EXPRESSION => {
+                self.set_binary_expression_symbol(n, v)
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                self.set_arrow_function_symbol(n, v)
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                self.set_function_expression_symbol(n, v)
+            }
+            kind_gen.KIND_CALL_EXPRESSION => {
+                self.set_call_expression_symbol(n, v)
+            }
+            kind_gen.KIND_OBJECT_LITERAL_EXPRESSION => {
+                self.set_object_literal_expression_symbol(n, v)
+            }
+            kind_gen.KIND_SPREAD_ASSIGNMENT => {
+                self.set_spread_assignment_symbol(n, v)
+            }
+            kind_gen.KIND_PROPERTY_ASSIGNMENT => {
+                self.set_property_assignment_symbol(n, v)
+            }
+            kind_gen.KIND_SHORTHAND_PROPERTY_ASSIGNMENT => {
+                self.set_shorthand_property_assignment_symbol(n, v)
+            }
+            kind_gen.KIND_MAPPED_TYPE => {
+                self.set_mapped_type_node_symbol(n, v)
+            }
+            kind_gen.KIND_TYPE_LITERAL => {
+                self.set_type_literal_node_symbol(n, v)
+            }
+            kind_gen.KIND_NAMED_TUPLE_MEMBER => {
+                self.set_named_tuple_member_symbol(n, v)
+            }
+            kind_gen.KIND_FUNCTION_TYPE => {
+                self.set_function_type_node_symbol(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR_TYPE => {
+                self.set_constructor_type_node_symbol(n, v)
+            }
+            kind_gen.KIND_JSX_ATTRIBUTES => {
+                self.set_jsx_attributes_symbol(n, v)
+            }
+            kind_gen.KIND_JSX_ATTRIBUTE => {
+                self.set_jsx_attribute_symbol(n, v)
+            }
+            kind_gen.KIND_JSX_SPREAD_ATTRIBUTE => {
+                self.set_jsx_spread_attribute_symbol(n, v)
+            }
+            kind_gen.KIND_JSDOC_SIGNATURE => {
+                self.set_jsdoc_signature_symbol(n, v)
+            }
+            kind_gen.KIND_SOURCE_FILE => {
+                self.source_file_data[self.data_idx(n)].symbol = v
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                self.set_module_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_IMPORT_EQUALS_DECLARATION => {
+                self.set_import_equals_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_EXPORT_DECLARATION => {
+                self.set_export_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_IMPORT_CLAUSE => {
+                self.set_import_clause_symbol(n, v)
+            }
+            kind_gen.KIND_IMPORT_SPECIFIER => {
+                self.set_import_specifier_symbol(n, v)
+            }
+            kind_gen.KIND_TYPE_PARAMETER => {
+                self.set_type_parameter_declaration_symbol(n, v)
+            }
+            kind_gen.KIND_JSDOC_TYPE_LITERAL => {
+                self.set_jsdoc_type_literal_symbol(n, v)
+            }
+            else => {
+                return
+            }
+        }
+    }
+
+    fn local_symbol(self: AstStore, n: NodeId) SymbolId {
+        switch (self.kind(n)) {
+            kind_gen.KIND_VARIABLE_DECLARATION => {
+                return self.variable_declaration(n).local_symbol
+            }
+            kind_gen.KIND_BINDING_ELEMENT => {
+                return self.binding_element(n).local_symbol
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                return self.function_declaration(n).local_symbol
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                return self.class_declaration(n).local_symbol
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                return self.class_expression(n).local_symbol
+            }
+            kind_gen.KIND_INTERFACE_DECLARATION => {
+                return self.interface_declaration(n).local_symbol
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                return self.type_alias_declaration(n).local_symbol
+            }
+            kind_gen.KIND_ENUM_DECLARATION => {
+                return self.enum_declaration(n).local_symbol
+            }
+            kind_gen.KIND_NAMESPACE_IMPORT => {
+                return self.namespace_import(n).local_symbol
+            }
+            kind_gen.KIND_EXPORT_SPECIFIER => {
+                return self.export_specifier(n).local_symbol
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                return self.module_declaration(n).local_symbol
+            }
+            kind_gen.KIND_IMPORT_EQUALS_DECLARATION => {
+                return self.import_equals_declaration(n).local_symbol
+            }
+            kind_gen.KIND_IMPORT_CLAUSE => {
+                return self.import_clause(n).local_symbol
+            }
+            kind_gen.KIND_IMPORT_SPECIFIER => {
+                return self.import_specifier(n).local_symbol
+            }
+            else => {
+                return 0
+            }
+        }
+    }
+
+    fn set_local_symbol(inout self: AstStore, n: NodeId, v: SymbolId) void {
+        switch (self.kind(n)) {
+            kind_gen.KIND_VARIABLE_DECLARATION => {
+                self.set_variable_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_BINDING_ELEMENT => {
+                self.set_binding_element_local_symbol(n, v)
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                self.set_function_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                self.set_class_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                self.set_class_expression_local_symbol(n, v)
+            }
+            kind_gen.KIND_INTERFACE_DECLARATION => {
+                self.set_interface_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                self.set_type_alias_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_ENUM_DECLARATION => {
+                self.set_enum_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_NAMESPACE_IMPORT => {
+                self.set_namespace_import_local_symbol(n, v)
+            }
+            kind_gen.KIND_EXPORT_SPECIFIER => {
+                self.set_export_specifier_local_symbol(n, v)
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                self.set_module_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_IMPORT_EQUALS_DECLARATION => {
+                self.set_import_equals_declaration_local_symbol(n, v)
+            }
+            kind_gen.KIND_IMPORT_CLAUSE => {
+                self.set_import_clause_local_symbol(n, v)
+            }
+            kind_gen.KIND_IMPORT_SPECIFIER => {
+                self.set_import_specifier_local_symbol(n, v)
+            }
+            else => {
+                return
+            }
+        }
+    }
+
+    fn locals(self: AstStore, n: NodeId) SymbolTableId {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FOR_STATEMENT => {
+                return self.for_statement(n).locals
+            }
+            kind_gen.KIND_FOR_IN_STATEMENT, kind_gen.KIND_FOR_OF_STATEMENT => {
+                return self.for_in_or_of_statement(n).locals
+            }
+            kind_gen.KIND_CASE_BLOCK => {
+                return self.case_block(n).locals
+            }
+            kind_gen.KIND_CATCH_CLAUSE => {
+                return self.catch_clause(n).locals
+            }
+            kind_gen.KIND_BLOCK => {
+                return self.block(n).locals
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                return self.function_declaration(n).locals
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                return self.class_declaration(n).locals
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                return self.class_expression(n).locals
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                return self.type_alias_declaration(n).locals
+            }
+            kind_gen.KIND_CALL_SIGNATURE => {
+                return self.call_signature_declaration(n).locals
+            }
+            kind_gen.KIND_CONSTRUCT_SIGNATURE => {
+                return self.construct_signature_declaration(n).locals
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                return self.constructor_declaration(n).locals
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                return self.get_accessor_declaration(n).locals
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                return self.set_accessor_declaration(n).locals
+            }
+            kind_gen.KIND_INDEX_SIGNATURE => {
+                return self.index_signature_declaration(n).locals
+            }
+            kind_gen.KIND_METHOD_SIGNATURE => {
+                return self.method_signature_declaration(n).locals
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                return self.method_declaration(n).locals
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                return self.class_static_block_declaration(n).locals
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                return self.arrow_function(n).locals
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                return self.function_expression(n).locals
+            }
+            kind_gen.KIND_CONDITIONAL_TYPE => {
+                return self.conditional_type_node(n).locals
+            }
+            kind_gen.KIND_MAPPED_TYPE => {
+                return self.mapped_type_node(n).locals
+            }
+            kind_gen.KIND_FUNCTION_TYPE => {
+                return self.function_type_node(n).locals
+            }
+            kind_gen.KIND_CONSTRUCTOR_TYPE => {
+                return self.constructor_type_node(n).locals
+            }
+            kind_gen.KIND_JSDOC_SIGNATURE => {
+                return self.jsdoc_signature(n).locals
+            }
+            kind_gen.KIND_SOURCE_FILE => {
+                return self.source_file(n).locals
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                return self.module_declaration(n).locals
+            }
+            else => {
+                return 0
+            }
+        }
+    }
+
+    fn set_locals(inout self: AstStore, n: NodeId, v: SymbolTableId) void {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FOR_STATEMENT => {
+                self.set_for_statement_locals(n, v)
+            }
+            kind_gen.KIND_FOR_IN_STATEMENT, kind_gen.KIND_FOR_OF_STATEMENT => {
+                self.set_for_in_or_of_statement_locals(n, v)
+            }
+            kind_gen.KIND_CASE_BLOCK => {
+                self.set_case_block_locals(n, v)
+            }
+            kind_gen.KIND_CATCH_CLAUSE => {
+                self.set_catch_clause_locals(n, v)
+            }
+            kind_gen.KIND_BLOCK => {
+                self.set_block_locals(n, v)
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                self.set_function_declaration_locals(n, v)
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                self.set_class_declaration_locals(n, v)
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                self.set_class_expression_locals(n, v)
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                self.set_type_alias_declaration_locals(n, v)
+            }
+            kind_gen.KIND_CALL_SIGNATURE => {
+                self.set_call_signature_declaration_locals(n, v)
+            }
+            kind_gen.KIND_CONSTRUCT_SIGNATURE => {
+                self.set_construct_signature_declaration_locals(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                self.set_constructor_declaration_locals(n, v)
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                self.set_get_accessor_declaration_locals(n, v)
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                self.set_set_accessor_declaration_locals(n, v)
+            }
+            kind_gen.KIND_INDEX_SIGNATURE => {
+                self.set_index_signature_declaration_locals(n, v)
+            }
+            kind_gen.KIND_METHOD_SIGNATURE => {
+                self.set_method_signature_declaration_locals(n, v)
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                self.set_method_declaration_locals(n, v)
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                self.set_class_static_block_declaration_locals(n, v)
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                self.set_arrow_function_locals(n, v)
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                self.set_function_expression_locals(n, v)
+            }
+            kind_gen.KIND_CONDITIONAL_TYPE => {
+                self.set_conditional_type_node_locals(n, v)
+            }
+            kind_gen.KIND_MAPPED_TYPE => {
+                self.set_mapped_type_node_locals(n, v)
+            }
+            kind_gen.KIND_FUNCTION_TYPE => {
+                self.set_function_type_node_locals(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR_TYPE => {
+                self.set_constructor_type_node_locals(n, v)
+            }
+            kind_gen.KIND_JSDOC_SIGNATURE => {
+                self.set_jsdoc_signature_locals(n, v)
+            }
+            kind_gen.KIND_SOURCE_FILE => {
+                self.source_file_data[self.data_idx(n)].locals = v
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                self.set_module_declaration_locals(n, v)
+            }
+            else => {
+                return
+            }
+        }
+    }
+
+    fn flow_node(self: AstStore, n: NodeId) FlowNodeId {
+        switch (self.kind(n)) {
+            kind_gen.KIND_IDENTIFIER => {
+                return self.identifier(n).flow_node
+            }
+            kind_gen.KIND_QUALIFIED_NAME => {
+                return self.qualified_name(n).flow_node
+            }
+            kind_gen.KIND_EMPTY_STATEMENT => {
+                return self.empty_statement(n).flow_node
+            }
+            kind_gen.KIND_IF_STATEMENT => {
+                return self.if_statement(n).flow_node
+            }
+            kind_gen.KIND_DO_STATEMENT => {
+                return self.do_statement(n).flow_node
+            }
+            kind_gen.KIND_WHILE_STATEMENT => {
+                return self.while_statement(n).flow_node
+            }
+            kind_gen.KIND_FOR_STATEMENT => {
+                return self.for_statement(n).flow_node
+            }
+            kind_gen.KIND_FOR_IN_STATEMENT, kind_gen.KIND_FOR_OF_STATEMENT => {
+                return self.for_in_or_of_statement(n).flow_node
+            }
+            kind_gen.KIND_BREAK_STATEMENT => {
+                return self.break_statement(n).flow_node
+            }
+            kind_gen.KIND_CONTINUE_STATEMENT => {
+                return self.continue_statement(n).flow_node
+            }
+            kind_gen.KIND_RETURN_STATEMENT => {
+                return self.return_statement(n).flow_node
+            }
+            kind_gen.KIND_WITH_STATEMENT => {
+                return self.with_statement(n).flow_node
+            }
+            kind_gen.KIND_SWITCH_STATEMENT => {
+                return self.switch_statement(n).flow_node
+            }
+            kind_gen.KIND_THROW_STATEMENT => {
+                return self.throw_statement(n).flow_node
+            }
+            kind_gen.KIND_TRY_STATEMENT => {
+                return self.try_statement(n).flow_node
+            }
+            kind_gen.KIND_DEBUGGER_STATEMENT => {
+                return self.debugger_statement(n).flow_node
+            }
+            kind_gen.KIND_LABELED_STATEMENT => {
+                return self.labeled_statement(n).flow_node
+            }
+            kind_gen.KIND_EXPRESSION_STATEMENT => {
+                return self.expression_statement(n).flow_node
+            }
+            kind_gen.KIND_BLOCK => {
+                return self.block(n).flow_node
+            }
+            kind_gen.KIND_VARIABLE_STATEMENT => {
+                return self.variable_statement(n).flow_node
+            }
+            kind_gen.KIND_BINDING_ELEMENT => {
+                return self.binding_element(n).flow_node
+            }
+            kind_gen.KIND_MISSING_DECLARATION => {
+                return self.missing_declaration(n).flow_node
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                return self.function_declaration(n).flow_node
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                return self.class_declaration(n).flow_node
+            }
+            kind_gen.KIND_INTERFACE_DECLARATION => {
+                return self.interface_declaration(n).flow_node
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                return self.type_alias_declaration(n).flow_node
+            }
+            kind_gen.KIND_ENUM_DECLARATION => {
+                return self.enum_declaration(n).flow_node
+            }
+            kind_gen.KIND_MODULE_BLOCK => {
+                return self.module_block(n).flow_node
+            }
+            kind_gen.KIND_NOT_EMITTED_STATEMENT => {
+                return self.not_emitted_statement(n).flow_node
+            }
+            kind_gen.KIND_IMPORT_DECLARATION, kind_gen.KIND_JS_IMPORT_DECLARATION => {
+                return self.import_declaration(n).flow_node
+            }
+            kind_gen.KIND_EXPORT_ASSIGNMENT => {
+                return self.export_assignment(n).flow_node
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT_DECLARATION => {
+                return self.namespace_export_declaration(n).flow_node
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                return self.get_accessor_declaration(n).flow_node
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                return self.set_accessor_declaration(n).flow_node
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                return self.method_declaration(n).flow_node
+            }
+            kind_gen.KIND_NULL_KEYWORD, kind_gen.KIND_TRUE_KEYWORD, kind_gen.KIND_FALSE_KEYWORD, kind_gen.KIND_THIS_KEYWORD, kind_gen.KIND_SUPER_KEYWORD, kind_gen.KIND_IMPORT_KEYWORD => {
+                return self.keyword_expression(n).flow_node
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                return self.arrow_function(n).flow_node
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                return self.function_expression(n).flow_node
+            }
+            kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION => {
+                return self.property_access_expression(n).flow_node
+            }
+            kind_gen.KIND_ELEMENT_ACCESS_EXPRESSION => {
+                return self.element_access_expression(n).flow_node
+            }
+            kind_gen.KIND_META_PROPERTY => {
+                return self.meta_property(n).flow_node
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                return self.module_declaration(n).flow_node
+            }
+            kind_gen.KIND_IMPORT_EQUALS_DECLARATION => {
+                return self.import_equals_declaration(n).flow_node
+            }
+            kind_gen.KIND_EXPORT_DECLARATION => {
+                return self.export_declaration(n).flow_node
+            }
+            else => {
+                return 0
+            }
+        }
+    }
+
+    fn set_flow_node(inout self: AstStore, n: NodeId, v: FlowNodeId) void {
+        switch (self.kind(n)) {
+            kind_gen.KIND_IDENTIFIER => {
+                self.set_identifier_flow_node(n, v)
+            }
+            kind_gen.KIND_QUALIFIED_NAME => {
+                self.set_qualified_name_flow_node(n, v)
+            }
+            kind_gen.KIND_EMPTY_STATEMENT => {
+                self.set_empty_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_IF_STATEMENT => {
+                self.set_if_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_DO_STATEMENT => {
+                self.set_do_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_WHILE_STATEMENT => {
+                self.set_while_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_FOR_STATEMENT => {
+                self.set_for_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_FOR_IN_STATEMENT, kind_gen.KIND_FOR_OF_STATEMENT => {
+                self.set_for_in_or_of_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_BREAK_STATEMENT => {
+                self.set_break_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_CONTINUE_STATEMENT => {
+                self.set_continue_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_RETURN_STATEMENT => {
+                self.set_return_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_WITH_STATEMENT => {
+                self.set_with_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_SWITCH_STATEMENT => {
+                self.set_switch_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_THROW_STATEMENT => {
+                self.set_throw_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_TRY_STATEMENT => {
+                self.set_try_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_DEBUGGER_STATEMENT => {
+                self.set_debugger_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_LABELED_STATEMENT => {
+                self.set_labeled_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_EXPRESSION_STATEMENT => {
+                self.set_expression_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_BLOCK => {
+                self.set_block_flow_node(n, v)
+            }
+            kind_gen.KIND_VARIABLE_STATEMENT => {
+                self.set_variable_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_BINDING_ELEMENT => {
+                self.set_binding_element_flow_node(n, v)
+            }
+            kind_gen.KIND_MISSING_DECLARATION => {
+                self.set_missing_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                self.set_function_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                self.set_class_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_INTERFACE_DECLARATION => {
+                self.set_interface_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                self.set_type_alias_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_ENUM_DECLARATION => {
+                self.set_enum_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_MODULE_BLOCK => {
+                self.set_module_block_flow_node(n, v)
+            }
+            kind_gen.KIND_NOT_EMITTED_STATEMENT => {
+                self.set_not_emitted_statement_flow_node(n, v)
+            }
+            kind_gen.KIND_IMPORT_DECLARATION, kind_gen.KIND_JS_IMPORT_DECLARATION => {
+                self.set_import_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_EXPORT_ASSIGNMENT => {
+                self.set_export_assignment_flow_node(n, v)
+            }
+            kind_gen.KIND_NAMESPACE_EXPORT_DECLARATION => {
+                self.set_namespace_export_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                self.set_get_accessor_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                self.set_set_accessor_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                self.set_method_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_NULL_KEYWORD, kind_gen.KIND_TRUE_KEYWORD, kind_gen.KIND_FALSE_KEYWORD, kind_gen.KIND_THIS_KEYWORD, kind_gen.KIND_SUPER_KEYWORD, kind_gen.KIND_IMPORT_KEYWORD => {
+                self.set_keyword_expression_flow_node(n, v)
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                self.set_arrow_function_flow_node(n, v)
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                self.set_function_expression_flow_node(n, v)
+            }
+            kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION => {
+                self.set_property_access_expression_flow_node(n, v)
+            }
+            kind_gen.KIND_ELEMENT_ACCESS_EXPRESSION => {
+                self.set_element_access_expression_flow_node(n, v)
+            }
+            kind_gen.KIND_META_PROPERTY => {
+                self.set_meta_property_flow_node(n, v)
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                self.set_module_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_IMPORT_EQUALS_DECLARATION => {
+                self.set_import_equals_declaration_flow_node(n, v)
+            }
+            kind_gen.KIND_EXPORT_DECLARATION => {
+                self.set_export_declaration_flow_node(n, v)
+            }
+            else => {
+                return
+            }
+        }
+    }
+
+    fn end_flow_node(self: AstStore, n: NodeId) FlowNodeId {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                return self.function_declaration(n).end_flow_node
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                return self.constructor_declaration(n).end_flow_node
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                return self.get_accessor_declaration(n).end_flow_node
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                return self.set_accessor_declaration(n).end_flow_node
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                return self.method_declaration(n).end_flow_node
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                return self.arrow_function(n).end_flow_node
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                return self.function_expression(n).end_flow_node
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                return self.module_declaration(n).end_flow_node
+            }
+            else => {
+                return 0
+            }
+        }
+    }
+
+    fn set_end_flow_node(inout self: AstStore, n: NodeId, v: FlowNodeId) void {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                self.set_function_declaration_end_flow_node(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                self.set_constructor_declaration_end_flow_node(n, v)
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                self.set_get_accessor_declaration_end_flow_node(n, v)
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                self.set_set_accessor_declaration_end_flow_node(n, v)
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                self.set_method_declaration_end_flow_node(n, v)
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                self.set_arrow_function_end_flow_node(n, v)
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                self.set_function_expression_end_flow_node(n, v)
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                self.set_module_declaration_end_flow_node(n, v)
+            }
+            else => {
+                return
+            }
+        }
+    }
+
+    fn return_flow_node(self: AstStore, n: NodeId) FlowNodeId {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                return self.function_declaration(n).return_flow_node
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                return self.constructor_declaration(n).return_flow_node
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                return self.class_static_block_declaration(n).return_flow_node
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                return self.function_expression(n).return_flow_node
+            }
+            else => {
+                return 0
+            }
+        }
+    }
+
+    fn set_return_flow_node(inout self: AstStore, n: NodeId, v: FlowNodeId) void {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                self.set_function_declaration_return_flow_node(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                self.set_constructor_declaration_return_flow_node(n, v)
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                self.set_class_static_block_declaration_return_flow_node(n, v)
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                self.set_function_expression_return_flow_node(n, v)
+            }
+            else => {
+                return
+            }
+        }
+    }
+
+    fn next_container(self: AstStore, n: NodeId) NodeId {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FOR_STATEMENT => {
+                return self.for_statement(n).next_container
+            }
+            kind_gen.KIND_FOR_IN_STATEMENT, kind_gen.KIND_FOR_OF_STATEMENT => {
+                return self.for_in_or_of_statement(n).next_container
+            }
+            kind_gen.KIND_CASE_BLOCK => {
+                return self.case_block(n).next_container
+            }
+            kind_gen.KIND_CATCH_CLAUSE => {
+                return self.catch_clause(n).next_container
+            }
+            kind_gen.KIND_BLOCK => {
+                return self.block(n).next_container
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                return self.function_declaration(n).next_container
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                return self.class_declaration(n).next_container
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                return self.class_expression(n).next_container
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                return self.type_alias_declaration(n).next_container
+            }
+            kind_gen.KIND_CALL_SIGNATURE => {
+                return self.call_signature_declaration(n).next_container
+            }
+            kind_gen.KIND_CONSTRUCT_SIGNATURE => {
+                return self.construct_signature_declaration(n).next_container
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                return self.constructor_declaration(n).next_container
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                return self.get_accessor_declaration(n).next_container
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                return self.set_accessor_declaration(n).next_container
+            }
+            kind_gen.KIND_INDEX_SIGNATURE => {
+                return self.index_signature_declaration(n).next_container
+            }
+            kind_gen.KIND_METHOD_SIGNATURE => {
+                return self.method_signature_declaration(n).next_container
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                return self.method_declaration(n).next_container
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                return self.class_static_block_declaration(n).next_container
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                return self.arrow_function(n).next_container
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                return self.function_expression(n).next_container
+            }
+            kind_gen.KIND_CONDITIONAL_TYPE => {
+                return self.conditional_type_node(n).next_container
+            }
+            kind_gen.KIND_MAPPED_TYPE => {
+                return self.mapped_type_node(n).next_container
+            }
+            kind_gen.KIND_FUNCTION_TYPE => {
+                return self.function_type_node(n).next_container
+            }
+            kind_gen.KIND_CONSTRUCTOR_TYPE => {
+                return self.constructor_type_node(n).next_container
+            }
+            kind_gen.KIND_JSDOC_SIGNATURE => {
+                return self.jsdoc_signature(n).next_container
+            }
+            kind_gen.KIND_SOURCE_FILE => {
+                return self.source_file(n).next_container
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                return self.module_declaration(n).next_container
+            }
+            else => {
+                return NODE_ID_NONE
+            }
+        }
+    }
+
+    fn set_next_container(inout self: AstStore, n: NodeId, v: NodeId) void {
+        switch (self.kind(n)) {
+            kind_gen.KIND_FOR_STATEMENT => {
+                self.set_for_statement_next_container(n, v)
+            }
+            kind_gen.KIND_FOR_IN_STATEMENT, kind_gen.KIND_FOR_OF_STATEMENT => {
+                self.set_for_in_or_of_statement_next_container(n, v)
+            }
+            kind_gen.KIND_CASE_BLOCK => {
+                self.set_case_block_next_container(n, v)
+            }
+            kind_gen.KIND_CATCH_CLAUSE => {
+                self.set_catch_clause_next_container(n, v)
+            }
+            kind_gen.KIND_BLOCK => {
+                self.set_block_next_container(n, v)
+            }
+            kind_gen.KIND_FUNCTION_DECLARATION => {
+                self.set_function_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_CLASS_DECLARATION => {
+                self.set_class_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_CLASS_EXPRESSION => {
+                self.set_class_expression_next_container(n, v)
+            }
+            kind_gen.KIND_TYPE_ALIAS_DECLARATION, kind_gen.KIND_JS_TYPE_ALIAS_DECLARATION => {
+                self.set_type_alias_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_CALL_SIGNATURE => {
+                self.set_call_signature_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_CONSTRUCT_SIGNATURE => {
+                self.set_construct_signature_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR => {
+                self.set_constructor_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_GET_ACCESSOR => {
+                self.set_get_accessor_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_SET_ACCESSOR => {
+                self.set_set_accessor_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_INDEX_SIGNATURE => {
+                self.set_index_signature_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_METHOD_SIGNATURE => {
+                self.set_method_signature_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_METHOD_DECLARATION => {
+                self.set_method_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_CLASS_STATIC_BLOCK_DECLARATION => {
+                self.set_class_static_block_declaration_next_container(n, v)
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                self.set_arrow_function_next_container(n, v)
+            }
+            kind_gen.KIND_FUNCTION_EXPRESSION => {
+                self.set_function_expression_next_container(n, v)
+            }
+            kind_gen.KIND_CONDITIONAL_TYPE => {
+                self.set_conditional_type_node_next_container(n, v)
+            }
+            kind_gen.KIND_MAPPED_TYPE => {
+                self.set_mapped_type_node_next_container(n, v)
+            }
+            kind_gen.KIND_FUNCTION_TYPE => {
+                self.set_function_type_node_next_container(n, v)
+            }
+            kind_gen.KIND_CONSTRUCTOR_TYPE => {
+                self.set_constructor_type_node_next_container(n, v)
+            }
+            kind_gen.KIND_JSDOC_SIGNATURE => {
+                self.set_jsdoc_signature_next_container(n, v)
+            }
+            kind_gen.KIND_SOURCE_FILE => {
+                self.source_file_data[self.data_idx(n)].next_container = v
+            }
+            kind_gen.KIND_MODULE_DECLARATION => {
+                self.set_module_declaration_next_container(n, v)
             }
             else => {
                 return

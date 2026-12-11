@@ -1,0 +1,326 @@
+// Port of tsc/internal/ast/symbol.go.
+// Symbols live in a SymbolStore and are referred to by SymbolId (0 is nil),
+// as in PORTING.md (Memory: ids, not pointers).
+
+uses alloc
+
+const map = @import("std/map")
+const g = @import("ast_generated.egg")
+const hand = @import("ast.egg")
+const k = @import("kind_generated.egg")
+const mf = @import("modifierflags.egg")
+const sf = @import("symbolflags.egg")
+const cf = @import("checkflags.egg")
+const ast_util = @import("utilities.egg")
+const strings = @import("../go/strings.egg")
+
+const SYMBOL_ID_NONE: g.SymbolId = 0
+
+const SymbolDataId = distinct u32
+const SYMBOL_DATA_ID_NONE: SymbolDataId = 0
+
+const SymbolTableId = g.SymbolTableId
+const SYMBOL_TABLE_ID_NONE: g.SymbolTableId = 0
+
+const Symbol = struct {
+    flags: sf.SymbolFlags
+    check_flags: cf.CheckFlags
+    data_idx: SymbolDataId
+}
+
+const SymbolData = struct {
+    name: str
+    declarations: Buf(g.NodeId)
+    value_declaration: g.NodeId
+    parent: g.SymbolId
+    members: SymbolTableId
+    exports: SymbolTableId
+    export_symbol: g.SymbolId
+}
+
+const SymbolStore = struct {
+    symbols: Buf(Symbol)
+    data: Buf(SymbolData)
+    tables: Buf(map.HashMap(Buf(u8), g.SymbolId))
+
+    fn free(sink self: SymbolStore, a: Allocator) void {
+        a.free(self.symbols)
+        a.free(self.data)
+        a.free(self.tables)
+    }
+
+    fn new_symbol(inout self: SymbolStore, a: Allocator, flags_: sf.SymbolFlags, name_: str) g.SymbolId {
+        const data_id = @as(SymbolDataId, @as(u32, @len(self.data)))
+        a.push(&self.data, SymbolData{
+            .name = name_,
+            .declarations = .empty,
+            .value_declaration = g.NODE_ID_NONE,
+            .parent = SYMBOL_ID_NONE,
+            .members = SYMBOL_TABLE_ID_NONE,
+            .exports = SYMBOL_TABLE_ID_NONE,
+            .export_symbol = SYMBOL_ID_NONE,
+        })
+        const id = @as(g.SymbolId, @as(u32, @len(self.symbols)))
+        a.push(&self.symbols, Symbol{
+            .flags = flags_,
+            .check_flags = cf.CHECK_FLAGS_NONE,
+            .data_idx = data_id,
+        })
+        return id
+    }
+
+    fn new_symbol_table(inout self: SymbolStore, a: Allocator) SymbolTableId {
+        const id = @as(SymbolTableId, @as(u32, @len(self.tables)))
+        a.push(&self.tables, map.HashMap(Buf(u8), g.SymbolId).init())
+        return id
+    }
+
+    fn table_get(self: SymbolStore, table: SymbolTableId, key: []u8) g.SymbolId {
+        if (table == SYMBOL_TABLE_ID_NONE) {
+            return SYMBOL_ID_NONE
+        }
+        return self.tables[@as(i64, @as(u32, table))].get_text(key) orelse SYMBOL_ID_NONE
+    }
+
+    fn table_set(inout self: SymbolStore, a: Allocator, table: SymbolTableId, key: []u8, sym: g.SymbolId) void {
+        const idx = @as(i64, @as(u32, table))
+        self.tables[idx].put_text(a, key, sym)
+    }
+
+    fn table_delete(inout self: SymbolStore, a: Allocator, table: SymbolTableId, key: []u8) void {
+        if (table == SYMBOL_TABLE_ID_NONE) {
+            return
+        }
+        const idx = @as(i64, @as(u32, table))
+        _ = self.tables[idx].remove_text(a, key)
+    }
+
+    fn table_len(self: SymbolStore, table: SymbolTableId) i64 {
+        if (table == SYMBOL_TABLE_ID_NONE) {
+            return 0
+        }
+        return self.tables[@as(i64, @as(u32, table))].count()
+    }
+
+    fn data_index(self: SymbolStore, s: g.SymbolId) i64 {
+        return @as(i64, @as(u32, self.symbols[@as(i64, @as(u32, s))].data_idx))
+    }
+
+    fn flags(self: SymbolStore, s: g.SymbolId) sf.SymbolFlags {
+        return self.symbols[@as(i64, @as(u32, s))].flags
+    }
+
+    fn check_flags(self: SymbolStore, s: g.SymbolId) cf.CheckFlags {
+        return self.symbols[@as(i64, @as(u32, s))].check_flags
+    }
+
+    fn name(self: SymbolStore, s: g.SymbolId) str {
+        return self.data[self.data_index(s)].name
+    }
+
+    fn declarations(self: SymbolStore, s: g.SymbolId) []g.NodeId from self {
+        return self.data[self.data_index(s)].declarations[0..]
+    }
+
+    fn value_declaration(self: SymbolStore, s: g.SymbolId) g.NodeId {
+        return self.data[self.data_index(s)].value_declaration
+    }
+
+    fn parent(self: SymbolStore, s: g.SymbolId) g.SymbolId {
+        return self.data[self.data_index(s)].parent
+    }
+
+    fn members(self: SymbolStore, s: g.SymbolId) SymbolTableId {
+        return self.data[self.data_index(s)].members
+    }
+
+    fn exports(self: SymbolStore, s: g.SymbolId) SymbolTableId {
+        return self.data[self.data_index(s)].exports
+    }
+
+    fn export_symbol(self: SymbolStore, s: g.SymbolId) g.SymbolId {
+        return self.data[self.data_index(s)].export_symbol
+    }
+
+    fn set_flags(inout self: SymbolStore, s: g.SymbolId, v: sf.SymbolFlags) void {
+        self.symbols[@as(i64, @as(u32, s))].flags = v
+    }
+
+    fn set_check_flags(inout self: SymbolStore, s: g.SymbolId, v: cf.CheckFlags) void {
+        self.symbols[@as(i64, @as(u32, s))].check_flags = v
+    }
+
+    fn set_name(inout self: SymbolStore, s: g.SymbolId, v: str) void {
+        const di = self.data_index(s)
+        self.data[di].name = v
+    }
+
+    fn add_declaration(inout self: SymbolStore, a: Allocator, s: g.SymbolId, decl: g.NodeId) void {
+        const di = self.data_index(s)
+        a.push(&self.data[di].declarations, decl)
+    }
+
+    fn set_declarations(inout self: SymbolStore, a: Allocator, s: g.SymbolId, decls: []g.NodeId) void {
+        const di = self.data_index(s)
+        a.resize(&self.data[di].declarations, 0, g.NODE_ID_NONE)
+        for (decls) |d| {
+            a.push(&self.data[di].declarations, d)
+        }
+    }
+
+    fn set_value_declaration(inout self: SymbolStore, s: g.SymbolId, v: g.NodeId) void {
+        const di = self.data_index(s)
+        self.data[di].value_declaration = v
+    }
+
+    fn set_parent(inout self: SymbolStore, s: g.SymbolId, v: g.SymbolId) void {
+        const di = self.data_index(s)
+        self.data[di].parent = v
+    }
+
+    fn set_members(inout self: SymbolStore, s: g.SymbolId, v: SymbolTableId) void {
+        const di = self.data_index(s)
+        self.data[di].members = v
+    }
+
+    fn set_exports(inout self: SymbolStore, s: g.SymbolId, v: SymbolTableId) void {
+        const di = self.data_index(s)
+        self.data[di].exports = v
+    }
+
+    fn set_export_symbol(inout self: SymbolStore, s: g.SymbolId, v: g.SymbolId) void {
+        const di = self.data_index(s)
+        self.data[di].export_symbol = v
+    }
+
+    // Initializes a Symbol's data field with the data from another Symbol.
+    fn set_symbol_data(inout self: SymbolStore, s: g.SymbolId, other: g.SymbolId) void {
+        self.symbols[@as(i64, @as(u32, s))].data_idx = self.symbols[@as(i64, @as(u32, other))].data_idx
+    }
+
+    // See comment on `declareModuleMember` in `binder.go`.
+    fn combined_local_and_export_symbol_flags(self: SymbolStore, s: g.SymbolId) sf.SymbolFlags {
+        const exp = self.export_symbol(s)
+        if (exp != SYMBOL_ID_NONE) {
+            return self.flags(s) | self.flags(exp)
+        }
+        return self.flags(s)
+    }
+
+    fn is_external_module(self: SymbolStore, s: g.SymbolId) bool {
+        return self.flags(s) & sf.SYMBOL_FLAGS_MODULE != 0 and is_ambient_module_symbol_name(self.name(s))
+    }
+
+    fn is_static(self: SymbolStore, f: g.AstStore, s: g.SymbolId) bool {
+        const vd = self.value_declaration(s)
+        if (vd == g.NODE_ID_NONE) {
+            return false
+        }
+        return ast_util.modifier_flags(f, vd) & mf.MODIFIER_FLAGS_STATIC != 0
+    }
+}
+
+fn new_symbol_store(a: Allocator) SymbolStore {
+    var ss = SymbolStore{
+        .symbols = .empty,
+        .data = .empty,
+        .tables = .empty,
+    }
+    // Index 0 of symbols, data, and tables is nil.
+    a.push(&ss.symbols, Symbol{
+        .flags = sf.SYMBOL_FLAGS_NONE,
+        .check_flags = cf.CHECK_FLAGS_NONE,
+        .data_idx = SYMBOL_DATA_ID_NONE,
+    })
+    a.push(&ss.data, SymbolData{
+        .name = "",
+        .declarations = .empty,
+        .value_declaration = g.NODE_ID_NONE,
+        .parent = SYMBOL_ID_NONE,
+        .members = SYMBOL_TABLE_ID_NONE,
+        .exports = SYMBOL_TABLE_ID_NONE,
+        .export_symbol = SYMBOL_ID_NONE,
+    })
+    a.push(&ss.tables, map.HashMap(Buf(u8), g.SymbolId).init())
+    return ss
+}
+
+const INTERNAL_SYMBOL_NAME_PREFIX: str = "\xFE" // Invalid UTF8 sequence, will never occur as IdentifierName
+
+const INTERNAL_SYMBOL_NAME_CALL: str = "\xFEcall" // Call signatures
+const INTERNAL_SYMBOL_NAME_CONSTRUCTOR: str = "\xFEconstructor" // Constructor implementations
+const INTERNAL_SYMBOL_NAME_NEW: str = "\xFEnew" // Constructor signatures
+const INTERNAL_SYMBOL_NAME_INDEX: str = "\xFEindex" // Index signatures
+const INTERNAL_SYMBOL_NAME_EXPORT_STAR: str = "\xFEexport" // Module export * declarations
+const INTERNAL_SYMBOL_NAME_GLOBAL: str = "\xFEglobal" // Global self-reference
+const INTERNAL_SYMBOL_NAME_MISSING: str = "\xFEmissing" // Indicates missing symbol
+const INTERNAL_SYMBOL_NAME_TYPE: str = "\xFEtype" // Anonymous type literal symbol
+const INTERNAL_SYMBOL_NAME_OBJECT: str = "\xFEobject" // Anonymous object literal declaration
+const INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES: str = "\xFEjsxAttributes" // Anonymous JSX attributes object literal declaration
+const INTERNAL_SYMBOL_NAME_CLASS: str = "\xFEclass" // Unnamed class expression
+const INTERNAL_SYMBOL_NAME_FUNCTION: str = "\xFEfunction" // Unnamed function expression
+const INTERNAL_SYMBOL_NAME_COMPUTED: str = "\xFEcomputed" // Computed property name declaration with dynamic name
+const INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION: str = "\xFEassignment" // Assignment declarations
+const INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION: str = "\xFEinstantiationExpression" // Instantiation expressions
+const INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES: str = "\xFEimportAttributes"
+const INTERNAL_SYMBOL_NAME_EXPORT_EQUALS: str = "export=" // Export assignment symbol
+const INTERNAL_SYMBOL_NAME_DEFAULT: str = "default" // Default export symbol
+const INTERNAL_SYMBOL_NAME_THIS: str = "this"
+const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: str = "module.exports"
+
+fn is_ambient_module_symbol_name(s: []u8) bool {
+    if (strings.has_prefix(s, "\"") and strings.has_suffix(s, "\"")) {
+        return true
+    }
+    const prefix = "\xFE\""
+    if (!strings.has_prefix(s, prefix)) {
+        return false
+    }
+    const rest = s[@len(prefix)..]
+    return strings.last_index(rest, "\"pattern@") >= 1
+}
+
+fn is_private_identifier_class_element_declaration(f: g.AstStore, node: g.NodeId) bool {
+    if (node == g.NODE_ID_NONE) {
+        return false
+    }
+    switch (f.kind(node)) {
+        k.KIND_PROPERTY_DECLARATION, k.KIND_METHOD_DECLARATION, k.KIND_GET_ACCESSOR, k.KIND_SET_ACCESSOR => {
+            const n = f.name(node)
+            return n != g.NODE_ID_NONE and f.kind(n) == k.KIND_PRIVATE_IDENTIFIER
+        }
+        else => {}
+    }
+    return false
+}
+
+fn symbol_name(f: g.AstStore, a: Allocator, ss: SymbolStore, s: g.SymbolId) str {
+    const vd = ss.value_declaration(s)
+    if (vd != g.NODE_ID_NONE and is_private_identifier_class_element_declaration(f, vd)) {
+        return hand.text(f, a, f.name(vd))
+    }
+    return ss.name(s)
+}
+
+// EscapeAllInternalSymbolNames replaces internal symbol name markers ("\xFE") with "__".
+fn escape_all_internal_symbol_names(a: Allocator, name_: []u8) Buf(u8) {
+    return strings.replace_all(a, name_, INTERNAL_SYMBOL_NAME_PREFIX, "__")
+}
+
+fn escape_internal_symbol_name(a: Allocator, name_: []u8) Buf(u8) {
+    if (strings.has_prefix(name_, INTERNAL_SYMBOL_NAME_PREFIX)) {
+        return a.concat("__", name_[@len(INTERNAL_SYMBOL_NAME_PREFIX)..])
+    }
+    return a.concat(name_, "")
+}
+
+// EscapeSymbolName converts a binder symbol name into its escaped "__String" form.
+fn escape_symbol_name(a: Allocator, name_: []u8) Buf(u8) {
+    if (strings.has_prefix(name_, INTERNAL_SYMBOL_NAME_PREFIX)) {
+        return a.concat("__", name_[@len(INTERNAL_SYMBOL_NAME_PREFIX)..])
+    }
+    if (@len(name_) >= 2 and name_[0] == '_' and name_[1] == '_') {
+        return a.concat("_", name_)
+    }
+    return a.concat(name_, "")
+}

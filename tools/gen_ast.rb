@@ -139,7 +139,7 @@ end
 PRIMS = {
   "string" => "str", "bool" => "bool", "TokenFlags" => "tf.TokenFlags", "NodeFlags" => "nf.NodeFlags",
   "ModifierFlags" => "mf.ModifierFlags", "*Symbol" => "SymbolId", "*FlowNode" => "FlowNodeId",
-  "any" => "TypeId", "atomic.Uint32" => "u32", "SymbolTable" => nil,
+  "any" => "TypeId", "atomic.Uint32" => "u32", "SymbolTable" => "SymbolTableId",
 }.freeze
 
 ZERO = Hash.new("0").merge("str" => "\"\"", "bool" => "false").freeze
@@ -291,6 +291,7 @@ out = +<<~HEAD
   const NodeListId = distinct u32
   const TextListId = distinct u32
   const SymbolId = distinct u32
+  const SymbolTableId = distinct u32
   const FlowNodeId = distinct u32
   const TypeId = distinct u32
 
@@ -699,6 +700,61 @@ dispatch(out, "fn modifiers(self: AstStore, n: NodeId) NodeListId", "modifiers",
 end
 dispatch(out, "fn set_modifiers(inout self: AstStore, n: NodeId, modifiers: NodeListId) void", "modifiers", "                return\n") do |n|
   "                self.set_#{n.snake}_modifiers(n, modifiers)\n"
+end
+
+# Binder data-field dispatchers (symbol, local_symbol, locals, flow_node, end_flow_node, return_flow_node, next_container)
+def dispatch_data(out, sig, field, ret_zero, hand_nodes = [], &body)
+  out << "\n    #{sig} {\n        switch (self.kind(n)) {\n"
+  NODES.each do |n|
+    has_field = n.hand_written ? hand_nodes.include?(n.snake) : n.data_fields.any? { |f, _| f == field }
+    next unless has_field
+    next if n.all_kinds.empty?
+    out << "            #{kind_list(n.all_kinds)} => {\n#{body.call(n)}            }\n"
+  end
+  out << "            else => {\n#{ret_zero}            }\n        }\n    }\n"
+end
+
+dispatch_data(out, "fn symbol(self: AstStore, n: NodeId) SymbolId", "symbol", "                return 0\n", ["source_file"]) do |n|
+  "                return self.#{n.snake}(n).symbol\n"
+end
+dispatch_data(out, "fn set_symbol(inout self: AstStore, n: NodeId, v: SymbolId) void", "symbol", "                return\n", ["source_file"]) do |n|
+  n.hand_written ? "                self.#{n.snake}_data[self.data_idx(n)].symbol = v\n" : "                self.set_#{n.snake}_symbol(n, v)\n"
+end
+dispatch_data(out, "fn local_symbol(self: AstStore, n: NodeId) SymbolId", "local_symbol", "                return 0\n") do |n|
+  "                return self.#{n.snake}(n).local_symbol\n"
+end
+dispatch_data(out, "fn set_local_symbol(inout self: AstStore, n: NodeId, v: SymbolId) void", "local_symbol", "                return\n") do |n|
+  "                self.set_#{n.snake}_local_symbol(n, v)\n"
+end
+dispatch_data(out, "fn locals(self: AstStore, n: NodeId) SymbolTableId", "locals", "                return 0\n", ["source_file"]) do |n|
+  "                return self.#{n.snake}(n).locals\n"
+end
+dispatch_data(out, "fn set_locals(inout self: AstStore, n: NodeId, v: SymbolTableId) void", "locals", "                return\n", ["source_file"]) do |n|
+  n.hand_written ? "                self.#{n.snake}_data[self.data_idx(n)].locals = v\n" : "                self.set_#{n.snake}_locals(n, v)\n"
+end
+dispatch_data(out, "fn flow_node(self: AstStore, n: NodeId) FlowNodeId", "flow_node", "                return 0\n") do |n|
+  "                return self.#{n.snake}(n).flow_node\n"
+end
+dispatch_data(out, "fn set_flow_node(inout self: AstStore, n: NodeId, v: FlowNodeId) void", "flow_node", "                return\n") do |n|
+  "                self.set_#{n.snake}_flow_node(n, v)\n"
+end
+dispatch_data(out, "fn end_flow_node(self: AstStore, n: NodeId) FlowNodeId", "end_flow_node", "                return 0\n") do |n|
+  "                return self.#{n.snake}(n).end_flow_node\n"
+end
+dispatch_data(out, "fn set_end_flow_node(inout self: AstStore, n: NodeId, v: FlowNodeId) void", "end_flow_node", "                return\n") do |n|
+  "                self.set_#{n.snake}_end_flow_node(n, v)\n"
+end
+dispatch_data(out, "fn return_flow_node(self: AstStore, n: NodeId) FlowNodeId", "return_flow_node", "                return 0\n") do |n|
+  "                return self.#{n.snake}(n).return_flow_node\n"
+end
+dispatch_data(out, "fn set_return_flow_node(inout self: AstStore, n: NodeId, v: FlowNodeId) void", "return_flow_node", "                return\n") do |n|
+  "                self.set_#{n.snake}_return_flow_node(n, v)\n"
+end
+dispatch_data(out, "fn next_container(self: AstStore, n: NodeId) NodeId", "next_container", "                return NODE_ID_NONE\n", ["source_file"]) do |n|
+  "                return self.#{n.snake}(n).next_container\n"
+end
+dispatch_data(out, "fn set_next_container(inout self: AstStore, n: NodeId, v: NodeId) void", "next_container", "                return\n", ["source_file"]) do |n|
+  n.hand_written ? "                self.#{n.snake}_data[self.data_idx(n)].next_container = v\n" : "                self.set_#{n.snake}_next_container(n, v)\n"
 end
 
 # DeepCloneReparse / DeepCloneReparseModifiers (deepclone.go)
