@@ -9,7 +9,7 @@ TypeScript's own test baselines.
 
 Nothing works yet: the port starts with the scanner and moves on to the
 parser, the binder, the checker and emit. [PORTING.md](PORTING.md) says how
-Go becomes Egg.
+Go becomes Egg; [ROADMAP.md](ROADMAP.md) lists what comes next.
 
 ```
 tools/ref.sh      # fetch the TypeScript source being ported into ts-ref/
