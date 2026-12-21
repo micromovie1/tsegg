@@ -22,9 +22,12 @@ It prints diagnostics as `tsc` does and exits with its statuses: 0 without
 diagnostics, 1 when there are diagnostics and the emit was skipped
 (`noEmitOnError`, or an output that would overwrite an input), 2 when
 there are diagnostics otherwise (also with `--noEmit`, which writes
-nothing). Not there
-yet: the lib files (every program is a `noLib` one, so the global types
-`Array`, `Object`, ... must be declared by the program's own files),
+nothing). The lib files (`libs/`, TypeScript's
+bundled `lib.*.d.ts`) are loaded as `tsc` loads them: `tsegg` finds them
+beside its executable, or in the repository's `libs/` for `build/tsegg`
+(`TSEGG_LIBS` names another directory). Not there yet: the checker does
+not handle the lib files fully yet (declarations merged across them,
+among others), so programs that use them report errors `tsc` does not;
 declaration files, source maps, the CommonJS module transform and
 downleveling to targets before ESNext, import elision, `--build`,
 `--watch` and incremental builds.
