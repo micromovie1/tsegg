@@ -54,3 +54,9 @@ file /review42/a.ts
   semantic TS2345 /review42/a.ts(490,491): Argument of type 'number' is not assignable to parameter of type 'string'.
   semantic TS2322 /review42/a.ts(538,540): Type 'AA' is not assignable to type 'string'.
   semantic TS2322 /review42/a.ts(599,601): Type 'TT' is not assignable to type 'string'.
+=== /review42b/tsconfig.json
+file /review42b/a.ts
+  semantic TS2456 /review42b/a.ts(5,7): Type alias 'C1' circularly references itself.
+  semantic TS2322 /review42b/a.ts(442,446): Type 'number' is not assignable to type 'string'.
+  semantic TS2344 /review42b/a.ts(509,515): Type 'number' does not satisfy the constraint 'string'.
+  semantic TS2322 /review42b/a.ts(616,620): Type 'number' is not assignable to type 'string'.

@@ -97,6 +97,8 @@ const AliasRef = struct {
     placeholder: types.TypeId
     targs_start: i64 // the reference's type arguments: tp_pool[start..start+len]
     targs_len: i64
+    nodes_start: i64 // the type argument nodes: alias_ref_nodes[start..start+len]
+    nodes_len: i64
 }
 
 // A module specifier of a file and the file it resolves to (NODE_ID_NONE if unresolved).
@@ -235,6 +237,7 @@ const Checker = struct {
     inferred_returns: Buf(types.TypeId)
     instantiation_depth: i64
     alias_refs: Buf(AliasRef)
+    alias_ref_nodes: Buf(ast.NodeId)
     // The object instantiations being made, by source and mapper.
     instantiations: Buf(Instantiation)
     instantiation_pool: Buf(types.TypeId)
@@ -261,6 +264,7 @@ const Checker = struct {
         a.free(self.flow_loop_types)
         a.free(self.tp_pool)
         a.free(self.alias_refs)
+        a.free(self.alias_ref_nodes)
         a.free(self.instantiations)
         a.free(self.instantiation_pool)
         a.free(self.pending_globals)
@@ -450,7 +454,19 @@ const Checker = struct {
                             self.type_bindings[i].alias_name = name
                             self.type_bindings[i].alias_tps_start = self.last_alias_tps_start
                             self.type_bindings[i].alias_tps_len = self.last_alias_tps_len
-                            const final_t = self.resolve_alias_refs(a, i, resolved)
+                            // An alias that is its own reference is circular.
+                            var own = resolved
+                            const own_ref = self.alias_ref_of(resolved)
+                            if (own_ref >= 0 and self.alias_refs[own_ref].binding == i) {
+                                const ta = f.type_alias_declaration(dnode)
+                                self.sf_id = if (decl_sf != ast.NODE_ID_NONE) decl_sf else saved_sf
+                                self.error_at_node(a, f, ta.name, dg.TYPE_ALIAS_0_CIRCULARLY_REFERENCES_ITSELF, [_]str{ name }[0..])
+                                self.sf_id = saved_sf
+                                own = self.ts.any_type
+                            }
+                            self.sf_id = if (decl_sf != ast.NODE_ID_NONE) decl_sf else saved_sf
+                            const final_t = self.resolve_alias_refs(a, f, i, own)
+                            self.sf_id = saved_sf
                             self.type_bindings[i].type_id = final_t
                             return final_t
                         }
@@ -463,7 +479,7 @@ const Checker = struct {
                     if (f.kind(dnode) == kind_gen.KIND_TYPE_ALIAS_DECLARATION) {
                         if (self.deferral_depth > self.type_bindings[i].deferral_at_start) {
                             if (self.type_bindings[i].placeholder == types.TYPE_ID_NONE) {
-                                self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0])
+                                self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0])
                             }
                             return self.type_bindings[i].placeholder
                         }
@@ -478,20 +494,67 @@ const Checker = struct {
         return types.TYPE_ID_NONE
     }
 
-    fn new_alias_placeholder(inout self: Checker, a: Allocator, binding: i64, name: str, targs: []types.TypeId) types.TypeId {
+    fn new_alias_placeholder(inout self: Checker, a: Allocator, binding: i64, name: str, targs: []types.TypeId, nodes: []ast.NodeId) types.TypeId {
         const p = self.ts.new_type_parameter(a, name, types.TYPE_ID_NONE, types.TYPE_ID_NONE)
         const start = @len(self.tp_pool)
         for (targs) |t| {
             a.push(&self.tp_pool, t)
         }
-        a.push(&self.alias_refs, AliasRef{ .binding = binding, .placeholder = p, .targs_start = start, .targs_len = @len(targs) })
+        const nodes_start = @len(self.alias_ref_nodes)
+        for (nodes) |nd| {
+            a.push(&self.alias_ref_nodes, nd)
+        }
+        a.push(&self.alias_refs, AliasRef{ .binding = binding, .placeholder = p, .targs_start = start, .targs_len = @len(targs), .nodes_start = nodes_start, .nodes_len = @len(nodes) })
         return p
+    }
+
+    // The index in alias_refs of placeholder id, or -1.
+    fn alias_ref_of(self: Checker, id: types.TypeId) i64 {
+        var i: i64 = 0
+        while (i < @len(self.alias_refs)) {
+            if (self.alias_refs[i].placeholder == id) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    // A placeholder with type arguments instantiated: one for the same
+    // alias with the instantiated arguments (B<U> as B<T> refers to A<T>).
+    fn instantiate_alias_placeholder(inout self: Checker, a: Allocator, ri: i64, tps: []types.TypeId, targs: []types.TypeId) types.TypeId {
+        const r = self.alias_refs[ri]
+        var new_targs: Buf(types.TypeId) = .empty
+        defer a.free(new_targs)
+        var nodes: Buf(ast.NodeId) = .empty
+        defer a.free(nodes)
+        var changed = false
+        var k: i64 = 0
+        while (k < r.targs_len) {
+            const t = self.tp_pool[r.targs_start + k]
+            const nt = self.instantiate_type(a, t, tps, targs)
+            if (nt != t) {
+                changed = true
+            }
+            a.push(&new_targs, nt)
+            k = k + 1
+        }
+        if (!changed) {
+            return r.placeholder
+        }
+        k = 0
+        while (k < r.nodes_len) {
+            a.push(&nodes, self.alias_ref_nodes[r.nodes_start + k])
+            k = k + 1
+        }
+        const name = self.ts.type_params[self.ts.data_idx(r.placeholder)].name
+        return self.new_alias_placeholder(a, r.binding, name, new_targs[0..], nodes[0..])
     }
 
     // Replaces the placeholders of the references to the type alias of
     // binding inside its declaration with its resolved type (instantiated
     // with their type arguments, when they are not its own type parameters).
-    fn resolve_alias_refs(inout self: Checker, a: Allocator, binding: i64, resolved_in: types.TypeId) types.TypeId {
+    fn resolve_alias_refs(inout self: Checker, a: Allocator, f: ast.AstStore, binding: i64, resolved_in: types.TypeId) types.TypeId {
         var tps: Buf(types.TypeId) = .empty
         defer a.free(tps)
         var k: i64 = 0
@@ -546,6 +609,40 @@ const Checker = struct {
                 a.push(&targs, self.tp_pool[r.targs_start + k])
                 k = k + 1
             }
+            // A generic argument is not checked: its base constraint is not
+            // resolved here (FlatArray's [-1, 0, ...][Depth]).
+            var generic_arg = false
+            for (targs[0..]) |ta| {
+                if (self.is_generic_type(a, ta)) {
+                    generic_arg = true
+                }
+            }
+            if (r.nodes_len > 0 and !generic_arg) {
+                var nodes: Buf(ast.NodeId) = .empty
+                defer a.free(nodes)
+                k = 0
+                while (k < r.nodes_len) {
+                    a.push(&nodes, self.alias_ref_nodes[r.nodes_start + k])
+                    k = k + 1
+                }
+                self.check_type_argument_constraints(a, f, tps[0..], targs[0..], nodes[0..])
+            }
+            // Missing type arguments take their defaults (a bare L is
+            // L<string> for L<T = string>).
+            var all_defaults = true
+            for (tps[0..]) |tp| {
+                if (self.ts.type_params[self.ts.data_idx(tp)].default_type == types.TYPE_ID_NONE) {
+                    all_defaults = false
+                }
+            }
+            if (@len(targs) < @len(tps) and (@len(targs) > 0 or all_defaults)) {
+                k = @len(targs)
+                while (k < @len(tps)) {
+                    const def_t = self.instantiate_type(a, self.ts.type_params[self.ts.data_idx(tps[k])].default_type, tps[0..k], targs[0..])
+                    a.push(&targs, def_t)
+                    k = k + 1
+                }
+            }
             var same = @len(targs) == 0 or @len(targs) == @len(tps)
             k = 0
             while (k < @len(targs) and same) {
@@ -591,7 +688,7 @@ const Checker = struct {
             self.type_bindings[bi].type_id = types.replaced_type(from[0..], to[0..], self.type_bindings[bi].type_id)
             bi = bi + 1
         }
-        return resolved
+        return types.replaced_type(from[0..], to[0..], resolved)
     }
 
     fn resolve_type_decl(inout self: Checker, a: Allocator, f: ast.AstStore, s: ast.NodeId, decl_depth: i64) types.TypeId {
@@ -832,6 +929,17 @@ const Checker = struct {
                         return true
                     }
                 }
+                // An alias placeholder's type arguments.
+                const ri = self.alias_ref_of(id)
+                if (ri >= 0) {
+                    var k: i64 = 0
+                    while (k < self.alias_refs[ri].targs_len) {
+                        if (self.could_contain_type_parameters(self.tp_pool[self.alias_refs[ri].targs_start + k], tps, depth + 1)) {
+                            return true
+                        }
+                        k = k + 1
+                    }
+                }
                 return false
             }
             types.TYPE_KIND_ARRAY => {
@@ -917,6 +1025,42 @@ const Checker = struct {
         return result
     }
 
+    fn push_instantiation(inout self: Checker, a: Allocator, id: types.TypeId, tps: []types.TypeId, targs: []types.TypeId, result: types.TypeId) i64 {
+        const start = @len(self.instantiation_pool)
+        for (tps) |t| {
+            a.push(&self.instantiation_pool, t)
+        }
+        for (targs) |t| {
+            a.push(&self.instantiation_pool, t)
+        }
+        a.push(&self.instantiations, Instantiation{ .source = id, .start = start, .tps_len = @len(tps), .targs_len = @len(targs), .result = result })
+        return start
+    }
+
+    fn pop_instantiation(inout self: Checker, a: Allocator, start: i64) void {
+        _ = a.pop(&self.instantiations)
+        while (@len(self.instantiation_pool) > start) {
+            _ = a.pop(&self.instantiation_pool)
+        }
+    }
+
+    // The instantiation in progress whose object type t is, or -1: its
+    // members are not made yet.
+    fn in_progress_instantiation(self: Checker, t: types.TypeId) i64 {
+        if (t == types.TYPE_ID_NONE or self.ts.kind(t) != types.TYPE_KIND_OBJECT) {
+            return -1
+        }
+        var i: i64 = 0
+        while (i < @len(self.instantiations)) {
+            const r = self.instantiations[i].result
+            if (self.ts.kind(r) == types.TYPE_KIND_OBJECT and self.ts.data_idx(r) == self.ts.data_idx(t)) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
     fn find_instantiation(self: Checker, id: types.TypeId, tps: []types.TypeId, targs: []types.TypeId) types.TypeId {
         for (self.instantiations[0..]) |m| {
             if (m.source != id or m.tps_len != @len(tps) or m.targs_len != @len(targs)) {
@@ -954,6 +1098,10 @@ const Checker = struct {
                     }
                     i = i + 1
                 }
+                const ri = self.alias_ref_of(id)
+                if (ri >= 0) {
+                    return self.instantiate_alias_placeholder(a, ri, tps, targs)
+                }
                 return id
             }
             types.TYPE_KIND_ARRAY => {
@@ -974,12 +1122,24 @@ const Checker = struct {
                 for (self.ts.elem_flags_of(tup.element_flags)) |e| {
                     a.push(&efs, e)
                 }
+                // As for objects: a tuple reached again while it is being
+                // instantiated is that instantiation.
+                const memo = self.find_instantiation(id, tps, targs)
+                if (memo != types.TYPE_ID_NONE) {
+                    return memo
+                }
+                const shell = self.ts.new_tuple_type(a, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], [_]tf.ElementFlags{ tf.ELEMENT_FLAGS_REQUIRED }[0..0], tup.is_readonly)
+                const start = self.push_instantiation(a, id, tps, targs, shell)
                 var i: i64 = 0
                 while (i < @len(ets)) {
                     ets[i] = self.instantiate_type(a, ets[i], tps, targs)
                     i = i + 1
                 }
-                return self.ts.new_tuple_type(a, ets[0..], efs[0..], tup.is_readonly)
+                const si = self.ts.data_idx(shell)
+                self.ts.tuples[si].element_types = self.ts.push_type_ids(a, ets[0..])
+                self.ts.tuples[si].element_flags = self.ts.push_elem_flags(a, efs[0..])
+                self.pop_instantiation(a, start)
+                return shell
             }
             types.TYPE_KIND_UNION, types.TYPE_KIND_INTERSECTION => {
                 const snap = self.type_members_copy(a, id)
@@ -1014,19 +1174,9 @@ const Checker = struct {
                 }
                 const shell = self.new_object_shell(a, id, obj.name, new_targs[0..], false)
                 const result = self.instantiate_alias(a, id, shell, tps, targs)
-                const start = @len(self.instantiation_pool)
-                for (tps) |t| {
-                    a.push(&self.instantiation_pool, t)
-                }
-                for (targs) |t| {
-                    a.push(&self.instantiation_pool, t)
-                }
-                a.push(&self.instantiations, Instantiation{ .source = id, .start = start, .tps_len = @len(tps), .targs_len = @len(targs), .result = result })
+                const start = self.push_instantiation(a, id, tps, targs, result)
                 self.fill_instantiated_object(a, id, shell, tps, targs)
-                _ = a.pop(&self.instantiations)
-                while (@len(self.instantiation_pool) > start) {
-                    _ = a.pop(&self.instantiation_pool)
-                }
+                self.pop_instantiation(a, start)
                 return result
             }
             types.TYPE_KIND_INDEX => {
@@ -1189,6 +1339,11 @@ const Checker = struct {
         if (self.is_generic_type(a, t)) {
             return self.ts.get_index_type_deferred(a, t)
         }
+        // An object being instantiated has its source's keys.
+        const ip = self.in_progress_instantiation(t)
+        if (ip >= 0) {
+            return self.get_index_type(a, self.instantiations[ip].source)
+        }
         const fl = self.ts.flags(t)
         if (tf.type_flags_has(fl, tf.TYPE_FLAGS_UNKNOWN)) {
             return self.ts.never_type
@@ -1267,6 +1422,27 @@ const Checker = struct {
     fn get_indexed_access_type(inout self: Checker, a: Allocator, object_type: types.TypeId, index_type: types.TypeId) types.TypeId {
         if (self.is_generic_type(a, object_type) or self.is_generic_type(a, index_type)) {
             return self.ts.get_indexed_access_type_deferred(a, object_type, index_type)
+        }
+        // Of an object being instantiated: its source's, instantiated.
+        const ip = self.in_progress_instantiation(object_type)
+        if (ip >= 0) {
+            const m = self.instantiations[ip]
+            var m_tps: Buf(types.TypeId) = .empty
+            defer a.free(m_tps)
+            var m_targs: Buf(types.TypeId) = .empty
+            defer a.free(m_targs)
+            var k: i64 = 0
+            while (k < m.tps_len) {
+                a.push(&m_tps, self.instantiation_pool[m.start + k])
+                k = k + 1
+            }
+            k = 0
+            while (k < m.targs_len) {
+                a.push(&m_targs, self.instantiation_pool[m.start + m.tps_len + k])
+                k = k + 1
+            }
+            const src_t = self.get_indexed_access_type(a, m.source, index_type)
+            return self.instantiate_type(a, src_t, m_tps[0..], m_targs[0..])
         }
         const ik = self.ts.kind(index_type)
         if (ik == types.TYPE_KIND_UNION and !tf.type_flags_has(self.ts.flags(index_type), tf.TYPE_FLAGS_BOOLEAN)) {
@@ -3426,7 +3602,7 @@ const Checker = struct {
                         for (targ_nodes) |tn| {
                             a.push(&targs, self.get_type_from_type_node(a, f, tn))
                         }
-                        return self.new_alias_placeholder(a, bj, nm, targs[0..])
+                        return self.new_alias_placeholder(a, bj, nm, targs[0..], targ_nodes)
                     }
                     break
                 }
@@ -5745,6 +5921,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .inferred_returns = .empty,
         .instantiation_depth = 0,
         .alias_refs = .empty,
+        .alias_ref_nodes = .empty,
         .instantiations = .empty,
         .instantiation_pool = .empty,
         .module_links = .empty,
@@ -5838,6 +6015,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
     a.free(c.flow_loop_types)
     a.free(c.tp_pool)
     a.free(c.alias_refs)
+    a.free(c.alias_ref_nodes)
     a.free(c.instantiations)
     a.free(c.instantiation_pool)
     a.free(c.infer_type_params)
