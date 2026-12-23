@@ -74,6 +74,18 @@ const TypeBinding = struct {
     alias_tps_start: i64 // a generic type alias's type parameters: tp_pool[start..start+len]
     alias_tps_len: i64
     deferral_at_start: i64 // the checker's deferral_depth when its resolution began
+    placeholder: types.TypeId // what a type alias's references to itself are while it is resolved
+}
+
+// A reference to a type alias inside its own declaration, in a position Go
+// resolves lazily (an array element, a member, a conditional type): a
+// placeholder, replaced by the alias's type (instantiated with the
+// reference's type arguments) once the alias is resolved.
+const AliasRef = struct {
+    binding: i64 // index into type_bindings
+    placeholder: types.TypeId
+    targs_start: i64 // the reference's type arguments: tp_pool[start..start+len]
+    targs_len: i64
 }
 
 // A module specifier of a file and the file it resolves to (NODE_ID_NONE if unresolved).
@@ -183,6 +195,7 @@ const Checker = struct {
     pending_constraint_checks: Buf(PendingConstraintCheck)
     current_function_async: bool
     constraint_depth: i64 // nesting of get_base_constraint_of_type through type parameters
+    first_suppressed_node: ast.NodeId // where the first diagnostic held back by an overload trial was
     // The global interfaces of the apparent types (getApparentType), or none.
     global_array_type: types.TypeId
     global_readonly_array_type: types.TypeId
@@ -210,6 +223,7 @@ const Checker = struct {
     // Return expression types of the function bodies being checked without a return type annotation.
     inferred_returns: Buf(types.TypeId)
     instantiation_depth: i64
+    alias_refs: Buf(AliasRef)
     // Cross-file: the program's module resolutions, each checked module's
     // exports, and namespace imports (for qualified type names).
     module_links: Buf(ModuleLink)
@@ -232,6 +246,7 @@ const Checker = struct {
         a.free(self.flow_loop_stack)
         a.free(self.flow_loop_types)
         a.free(self.tp_pool)
+        a.free(self.alias_refs)
         a.free(self.pending_globals)
         a.free(self.redeclared)
         a.free(self.script_files)
@@ -330,6 +345,7 @@ const Checker = struct {
             .alias_tps_start = 0,
             .alias_tps_len = 0,
             .deferral_at_start = 0,
+            .placeholder = types.TYPE_ID_NONE,
         })
     }
 
@@ -344,6 +360,7 @@ const Checker = struct {
             .alias_tps_start = tps_start,
             .alias_tps_len = tps_len,
             .deferral_at_start = 0,
+            .placeholder = types.TYPE_ID_NONE,
         })
     }
 
@@ -358,6 +375,7 @@ const Checker = struct {
             .alias_tps_start = 0,
             .alias_tps_len = 0,
             .deferral_at_start = 0,
+            .placeholder = types.TYPE_ID_NONE,
         })
     }
 
@@ -416,14 +434,21 @@ const Checker = struct {
                             self.type_bindings[i].alias_name = name
                             self.type_bindings[i].alias_tps_start = self.last_alias_tps_start
                             self.type_bindings[i].alias_tps_len = self.last_alias_tps_len
+                            self.resolve_alias_refs(a, i, resolved)
                         }
                         return resolved
                     }
                     // A reference reached through a position Go resolves lazily
                     // (members, array and tuple elements, function types,
-                    // conditional and mapped types) is not circular: it is any
-                    // here, as that resolution is not deferred.
-                    if (f.kind(dnode) == kind_gen.KIND_TYPE_ALIAS_DECLARATION and self.deferral_depth <= self.type_bindings[i].deferral_at_start) {
+                    // conditional and mapped types) is not circular: it is a
+                    // placeholder until the alias is resolved.
+                    if (f.kind(dnode) == kind_gen.KIND_TYPE_ALIAS_DECLARATION) {
+                        if (self.deferral_depth > self.type_bindings[i].deferral_at_start) {
+                            if (self.type_bindings[i].placeholder == types.TYPE_ID_NONE) {
+                                self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0])
+                            }
+                            return self.type_bindings[i].placeholder
+                        }
                         const ta = f.type_alias_declaration(dnode)
                         self.error_at_node(a, f, ta.name, dg.TYPE_ALIAS_0_CIRCULARLY_REFERENCES_ITSELF, [_]str{ name }[0..])
                     }
@@ -433,6 +458,99 @@ const Checker = struct {
             i = i - 1
         }
         return types.TYPE_ID_NONE
+    }
+
+    fn new_alias_placeholder(inout self: Checker, a: Allocator, binding: i64, name: str, targs: []types.TypeId) types.TypeId {
+        const p = self.ts.new_type_parameter(a, name, types.TYPE_ID_NONE, types.TYPE_ID_NONE)
+        const start = @len(self.tp_pool)
+        for (targs) |t| {
+            a.push(&self.tp_pool, t)
+        }
+        a.push(&self.alias_refs, AliasRef{ .binding = binding, .placeholder = p, .targs_start = start, .targs_len = @len(targs) })
+        return p
+    }
+
+    // Replaces the placeholders of the references to the type alias of
+    // binding inside its declaration with its resolved type (instantiated
+    // with their type arguments, when they are not its own type parameters).
+    fn resolve_alias_refs(inout self: Checker, a: Allocator, binding: i64, resolved: types.TypeId) void {
+        var tps: Buf(types.TypeId) = .empty
+        defer a.free(tps)
+        var k: i64 = 0
+        while (k < self.type_bindings[binding].alias_tps_len) {
+            a.push(&tps, self.tp_pool[self.type_bindings[binding].alias_tps_start + k])
+            k = k + 1
+        }
+        const name = self.type_bindings[binding].alias_name
+        var target = resolved
+        if (@len(tps) > 0 and self.is_aliasable_type(resolved)) {
+            target = self.ts.with_alias(a, resolved, name, tps[0..])
+        }
+        var from: Buf(types.TypeId) = .empty
+        defer a.free(from)
+        var to: Buf(types.TypeId) = .empty
+        defer a.free(to)
+        var roots: Buf(types.TypeId) = .empty
+        defer a.free(roots)
+        a.push(&roots, resolved)
+        var rest: Buf(AliasRef) = .empty
+        defer a.free(rest)
+        var refs: Buf(AliasRef) = .empty
+        defer a.free(refs)
+        for (self.alias_refs) |r| {
+            if (r.binding == binding) {
+                a.push(&refs, r)
+            } else {
+                a.push(&rest, r)
+            }
+        }
+        for (refs) |r| {
+            var targs: Buf(types.TypeId) = .empty
+            defer a.free(targs)
+            k = 0
+            while (k < r.targs_len) {
+                a.push(&targs, self.tp_pool[r.targs_start + k])
+                k = k + 1
+            }
+            var same = @len(targs) == 0 or @len(targs) == @len(tps)
+            k = 0
+            while (k < @len(targs) and same) {
+                if (targs[k] != tps[k]) {
+                    same = false
+                }
+                k = k + 1
+            }
+            var t = target
+            var nonuniform = false
+            for (targs[0..]) |ta| {
+                if (!same and self.could_contain_type_parameters(ta, tps[0..], 0)) {
+                    nonuniform = true
+                }
+            }
+            if (nonuniform) {
+                // Pair<T[]> inside Pair<T> is no finite cycle: Go resolves
+                // it lazily, here it stays any.
+                t = self.ts.any_type
+            } else if (!same) {
+                t = self.instantiate_type(a, resolved, tps[0..], targs[0..])
+                if (t != resolved and self.is_aliasable_type(resolved) and self.is_aliasable_type(t)) {
+                    t = self.ts.with_alias(a, t, name, targs[0..])
+                }
+            }
+            if (t == r.placeholder) {
+                t = self.ts.any_type
+            }
+            a.push(&from, r.placeholder)
+            a.push(&to, t)
+            a.push(&roots, t)
+        }
+        while (@len(self.alias_refs) > 0) {
+            _ = a.pop(&self.alias_refs)
+        }
+        for (rest) |r| {
+            a.push(&self.alias_refs, r)
+        }
+        self.ts.replace_placeholders(a, roots[0..], from[0..], to[0..])
     }
 
     fn resolve_type_decl(inout self: Checker, a: Allocator, f: ast.AstStore, s: ast.NodeId, decl_depth: i64) types.TypeId {
@@ -1265,6 +1383,9 @@ const Checker = struct {
 
     fn error_at_node(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, msg: diagnostics.Message, args: []str) void {
         if (self.suppress_diags > 0) {
+            if (self.suppressed_count == 0 or self.first_suppressed_node == ast.NODE_ID_NONE) {
+                self.first_suppressed_node = node
+            }
             self.suppressed_count = self.suppressed_count + 1
             return
         }
@@ -2050,14 +2171,17 @@ const Checker = struct {
 
     fn hoist_values(inout self: Checker, a: Allocator, f: ast.AstStore, stmts: []ast.NodeId) void {
         // Pass 2: hoist function declarations and `var` bindings
+        var done_functions: Buf(str) = .empty
+        defer a.free(done_functions)
         var i: i64 = 0
         while (i < @len(stmts)) {
             const s = stmts[i]
             if (f.kind(s) == kind_gen.KIND_FUNCTION_DECLARATION) {
                 const fd = f.function_declaration(s)
-                if (fd.name != ast.NODE_ID_NONE and f.kind(fd.name) == kind_gen.KIND_IDENTIFIER) {
-                    const fn_type = self.get_function_like_type(a, f, fd.type_parameters, fd.parameters, fd.type_, tf.SIGNATURE_KIND_CALL)
-                    self.define_value(a, f.identifier(fd.name).text, fn_type, false)
+                if (fd.name != ast.NODE_ID_NONE and f.kind(fd.name) == kind_gen.KIND_IDENTIFIER and !contains_name(done_functions[0..], f.identifier(fd.name).text)) {
+                    const fname = f.identifier(fd.name).text
+                    a.push(&done_functions, fname)
+                    self.define_value(a, fname, self.get_function_declarations_type(a, f, stmts, fname), false)
                 }
             } else if (f.kind(s) == kind_gen.KIND_VARIABLE_STATEMENT) {
                 const dl = f.variable_statement(s).declaration_list
@@ -2255,6 +2379,51 @@ const Checker = struct {
             self.error_at_node(a, f, f.interface_declaration(d).name, dg.ALL_DECLARATIONS_OF_0_MUST_HAVE_IDENTICAL_TYPE_PARAMETERS, [_]str{ name }[0..])
         }
         self.sf_id = saved
+    }
+
+    // The type of a function's declarations in a statement list: their
+    // signatures, without the implementation's when there are overloads
+    // (getSignaturesOfSymbol).
+    fn get_function_declarations_type(inout self: Checker, a: Allocator, f: ast.AstStore, stmts: []ast.NodeId, name: str) types.TypeId {
+        var decls: Buf(ast.NodeId) = .empty
+        defer a.free(decls)
+        var has_overloads = false
+        for (stmts) |st| {
+            if (f.kind(st) != kind_gen.KIND_FUNCTION_DECLARATION) {
+                continue
+            }
+            const fd = f.function_declaration(st)
+            if (fd.name == ast.NODE_ID_NONE or f.kind(fd.name) != kind_gen.KIND_IDENTIFIER or f.identifier(fd.name).text != name) {
+                continue
+            }
+            a.push(&decls, st)
+            if (fd.body == ast.NODE_ID_NONE) {
+                has_overloads = true
+            }
+        }
+        var sigs: Buf(types.SignatureId) = .empty
+        defer a.free(sigs)
+        for (decls) |d| {
+            const fd = f.function_declaration(d)
+            if (has_overloads and fd.body != ast.NODE_ID_NONE) {
+                continue
+            }
+            a.push(&sigs, self.build_signature(a, f, fd.type_parameters, fd.parameters, fd.type_, tf.SIGNATURE_KIND_CALL))
+        }
+        if (@len(sigs) == 1) {
+            return self.ts.new_function_type(a, sigs[0])
+        }
+        return self.ts.new_object_type(
+            a,
+            tf.OBJECT_FLAGS_ANONYMOUS,
+            "",
+            [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
+            [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
+            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+            sigs[0..],
+            [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
+            [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
+        )
     }
 
     fn build_interface_type(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId) types.TypeId {
@@ -2782,7 +2951,7 @@ const Checker = struct {
             pt = self.get_type_from_type_node(a, f, p.type_)
             if (check_init and p.initializer != ast.NODE_ID_NONE) {
                 const init_t = self.check_expression(a, f, p.initializer)
-                self.check_assignable(a, f, init_t, pt, p.name)
+                self.check_assignable_and_elaborate(a, f, init_t, pt, p.name, p.initializer)
             }
         } else if (check_init and p.initializer != ast.NODE_ID_NONE) {
             const init_t = self.check_expression(a, f, p.initializer)
@@ -3131,6 +3300,24 @@ const Checker = struct {
     // Name<targs> for a generic type alias, interface or class: checks each type
     // argument against its constraint, then instantiates the declared type.
     fn get_type_from_generic_reference(inout self: Checker, a: Allocator, f: ast.AstStore, ref_node: ast.NodeId, nm: str, found: types.TypeId, targ_nodes: []ast.NodeId) types.TypeId {
+        // A reference with type arguments to an alias inside its own declaration.
+        if (@len(targ_nodes) > 0 and self.ts.kind(found) == types.TYPE_KIND_TYPE_PARAMETER) {
+            var bj: i64 = @len(self.type_bindings) - 1
+            while (bj >= 0) {
+                if (self.type_bindings[bj].name == nm) {
+                    if (self.type_bindings[bj].placeholder == found) {
+                        var targs: Buf(types.TypeId) = .empty
+                        defer a.free(targs)
+                        for (targ_nodes) |tn| {
+                            a.push(&targs, self.get_type_from_type_node(a, f, tn))
+                        }
+                        return self.new_alias_placeholder(a, bj, nm, targs[0..])
+                    }
+                    break
+                }
+                bj = bj - 1
+            }
+        }
         var alias_tps: Buf(types.TypeId) = .empty
         defer a.free(alias_tps)
         var alias_name = ""
@@ -3300,7 +3487,7 @@ const Checker = struct {
                             if (pd.initializer != ast.NODE_ID_NONE and pd.type_ != ast.NODE_ID_NONE) {
                                 const target_t = self.get_type_from_type_node(a, f, pd.type_)
                                 const init_t = self.check_expression(a, f, pd.initializer)
-                                self.check_assignable(a, f, init_t, target_t, pd.name)
+                                self.check_assignable_and_elaborate(a, f, init_t, target_t, pd.name, pd.initializer)
                             } else if (pd.initializer != ast.NODE_ID_NONE) {
                                 _ = self.check_expression(a, f, pd.initializer)
                             }
@@ -3336,7 +3523,7 @@ const Checker = struct {
                     }
                     if (self.current_return_type != types.TYPE_ID_NONE) {
                         // An async function's error is at the return statement.
-                        self.check_assignable(a, f, expr_t, self.current_return_type, if (self.current_function_async) n else rs.expression)
+                        self.check_assignable_and_elaborate(a, f, expr_t, self.current_return_type, if (self.current_function_async) n else rs.expression, rs.expression)
                     }
                 } else if (self.current_return_type != types.TYPE_ID_NONE) {
                     const rfl = self.ts.flags(self.current_return_type)
@@ -3468,7 +3655,7 @@ const Checker = struct {
                 var_type = if (hoisted_idx >= 0) self.values[hoisted_idx].type_id else self.get_type_from_type_node(a, f, vd.type_)
                 if (vd.initializer != ast.NODE_ID_NONE) {
                     const init_t = self.check_expression_with_contextual_type(a, f, vd.initializer, var_type)
-                    self.check_assignable(a, f, init_t, var_type, vd.name)
+                    self.check_assignable_and_elaborate(a, f, init_t, var_type, vd.name, vd.initializer)
                 }
             } else if (vd.initializer != ast.NODE_ID_NONE) {
                 const init_t = self.check_expression(a, f, vd.initializer)
@@ -3534,7 +3721,7 @@ const Checker = struct {
                 expr_t = self.get_promised_type(expr_t)
             }
             if (self.current_return_type != types.TYPE_ID_NONE) {
-                self.check_assignable(a, f, expr_t, self.current_return_type, body)
+                self.check_assignable_and_elaborate(a, f, expr_t, self.current_return_type, body, body)
             }
             if (ret_node == ast.NODE_ID_NONE) {
                 inferred = self.widen_literal_type(expr_t)
@@ -3551,11 +3738,551 @@ const Checker = struct {
 
     fn check_assignable(inout self: Checker, a: Allocator, f: ast.AstStore, source: types.TypeId, target: types.TypeId, error_node: ast.NodeId) void {
         if (!self.relater.is_type_assignable_to(a, self.ts, source, target)) {
-            const disp_src = self.widen_for_error(source, target)
-            const s_str = self.type_str_leaked(a, disp_src)
-            const t_str = self.type_str_leaked(a, target)
+            self.report_not_assignable(a, f, source, target, error_node, false)
+        }
+    }
+
+    // Go: checkTypeAssignableToAndOptionallyElaborate. A failure is reported
+    // inside expr when it can be: at the property or element of an object or
+    // array literal, or the body of an arrow function, that does not fit.
+    fn check_assignable_and_elaborate(inout self: Checker, a: Allocator, f: ast.AstStore, source: types.TypeId, target: types.TypeId, error_node: ast.NodeId, expr: ast.NodeId) void {
+        self.check_related_and_elaborate(a, f, source, target, error_node, expr, false)
+    }
+
+    fn check_related_and_elaborate(inout self: Checker, a: Allocator, f: ast.AstStore, source: types.TypeId, target: types.TypeId, error_node: ast.NodeId, expr: ast.NodeId, is_argument: bool) void {
+        if (self.relater.is_type_assignable_to(a, self.ts, source, target)) {
+            return
+        }
+        if (self.elaborate_error(a, f, expr, source, target, is_argument)) {
+            return
+        }
+        self.report_not_assignable(a, f, source, target, error_node, is_argument)
+    }
+
+    fn report_not_assignable(inout self: Checker, a: Allocator, f: ast.AstStore, source: types.TypeId, target: types.TypeId, error_node: ast.NodeId, is_argument: bool) void {
+        const disp_src = self.widen_for_error(source, target)
+        const s_str = self.type_str_leaked(a, disp_src)
+        const t_str = self.type_str_leaked(a, target)
+        if (is_argument) {
+            self.error_at_node(a, f, error_node, dg.ARGUMENT_OF_TYPE_0_IS_NOT_ASSIGNABLE_TO_PARAMETER_OF_TYPE_1, [_]str{ s_str, t_str }[0..])
+        } else {
             self.error_at_node(a, f, error_node, dg.TYPE_0_IS_NOT_ASSIGNABLE_TO_TYPE_1, [_]str{ s_str, t_str }[0..])
         }
+    }
+
+    fn elaborate_error(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, source: types.TypeId, target: types.TypeId, is_argument: bool) bool {
+        if (node == ast.NODE_ID_NONE or self.is_or_has_generic_conditional(target)) {
+            return false
+        }
+        if (self.elaborate_did_you_mean_to_call_or_construct(a, f, node, source, target, tf.SIGNATURE_KIND_CONSTRUCT, is_argument) or
+            self.elaborate_did_you_mean_to_call_or_construct(a, f, node, source, target, tf.SIGNATURE_KIND_CALL, is_argument)) {
+            return true
+        }
+        switch (f.kind(node)) {
+            kind_gen.KIND_AS_EXPRESSION => {
+                if (ast_util.is_const_assertion(f, node)) {
+                    return self.elaborate_error(a, f, f.as_expression(node).expression, source, target, is_argument)
+                }
+            }
+            kind_gen.KIND_PARENTHESIZED_EXPRESSION => {
+                return self.elaborate_error(a, f, f.parenthesized_expression(node).expression, source, target, is_argument)
+            }
+            kind_gen.KIND_BINARY_EXPRESSION => {
+                const be = f.binary_expression(node)
+                const op = f.kind(be.operator_token)
+                if (op == kind_gen.KIND_EQUALS_TOKEN or op == kind_gen.KIND_COMMA_TOKEN) {
+                    return self.elaborate_error(a, f, be.right, source, target, is_argument)
+                }
+            }
+            kind_gen.KIND_OBJECT_LITERAL_EXPRESSION => {
+                return self.elaborate_object_literal(a, f, node, source, target)
+            }
+            kind_gen.KIND_ARRAY_LITERAL_EXPRESSION => {
+                return self.elaborate_array_literal(a, f, node, source, target)
+            }
+            kind_gen.KIND_ARROW_FUNCTION => {
+                return self.elaborate_arrow_function(a, f, node, source, target)
+            }
+            else => {}
+        }
+        return false
+    }
+
+    fn is_or_has_generic_conditional(self: Checker, t: types.TypeId) bool {
+        if (self.ts.kind(t) == types.TYPE_KIND_CONDITIONAL) {
+            return true
+        }
+        if (self.ts.kind(t) == types.TYPE_KIND_INTERSECTION) {
+            for (self.ts.union_or_intersection_types(t)) |m| {
+                if (self.is_or_has_generic_conditional(m)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // The call or construct signatures of an object type (none for others).
+    fn object_signatures(self: Checker, t: types.TypeId, kind: tf.SignatureKind) []types.SignatureId from self {
+        if (self.ts.kind(t) != types.TYPE_KIND_OBJECT) {
+            return self.ts.sig_ids_of(types.empty_span())
+        }
+        const obj = self.ts.objects[self.ts.data_idx(t)]
+        return self.ts.sig_ids_of(if (kind == tf.SIGNATURE_KIND_CONSTRUCT) obj.construct_sigs else obj.call_sigs)
+    }
+
+    fn elaborate_did_you_mean_to_call_or_construct(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, source: types.TypeId, target: types.TypeId, kind: tf.SignatureKind, is_argument: bool) bool {
+        var rets: Buf(types.TypeId) = .empty
+        defer a.free(rets)
+        for (self.object_signatures(source, kind)) |sg| {
+            a.push(&rets, self.ts.signature(sg).return_type)
+        }
+        var ri: i64 = 0
+        while (ri < @len(rets)) {
+            const ret = rets[ri]
+            ri = ri + 1
+            if (!tf.type_flags_has(self.ts.flags(ret), tf.TYPE_FLAGS_ANY | tf.TYPE_FLAGS_NEVER) and self.relater.is_type_assignable_to(a, self.ts, ret, target)) {
+                self.report_not_assignable(a, f, source, target, node, is_argument)
+                return true
+            }
+        }
+        return false
+    }
+
+    fn elaborate_object_literal(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, source: types.TypeId, target: types.TypeId) bool {
+        if (tf.type_flags_has(self.ts.flags(target), tf.TYPE_FLAGS_PRIMITIVE | tf.TYPE_FLAGS_NEVER)) {
+            return false
+        }
+        var reported = false
+        for (f.node_list_nodes(f.object_literal_expression(node).properties)) |p| {
+            if (f.kind(p) == kind_gen.KIND_PROPERTY_ASSIGNMENT) {
+                const pa = f.property_assignment(p)
+                const name = literal_property_name(f, pa.name)
+                if (@len(name) != 0) {
+                    reported = self.elaborate_element(a, f, source, target, pa.name, pa.initializer, name, -1) or reported
+                }
+            } else if (f.kind(p) == kind_gen.KIND_SHORTHAND_PROPERTY_ASSIGNMENT) {
+                const spa = f.shorthand_property_assignment(p)
+                reported = self.elaborate_element(a, f, source, target, spa.name, ast.NODE_ID_NONE, f.identifier(spa.name).text, -1) or reported
+            }
+        }
+        return reported
+    }
+
+    fn elaborate_array_literal(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, source: types.TypeId, target: types.TypeId) bool {
+        if (tf.type_flags_has(self.ts.flags(target), tf.TYPE_FLAGS_PRIMITIVE | tf.TYPE_FLAGS_NEVER)) {
+            return false
+        }
+        const elems = f.node_list_nodes(f.array_literal_expression(node).elements)
+        var src = source
+        if (self.ts.kind(src) != types.TYPE_KIND_TUPLE) {
+            // The literal as a tuple, checked against the target (Go:
+            // checkArrayLiteral with CheckModeForceTuple); its diagnostics
+            // were reported already.
+            for (elems) |e| {
+                if (f.kind(e) == kind_gen.KIND_SPREAD_ELEMENT) {
+                    return false
+                }
+            }
+            var ets: Buf(types.TypeId) = .empty
+            defer a.free(ets)
+            var efs: Buf(tf.ElementFlags) = .empty
+            defer a.free(efs)
+            self.suppress_diags = self.suppress_diags + 1
+            var i: i64 = 0
+            while (i < @len(elems)) {
+                const ctx_e = self.get_contextual_property_type(a, target, "", i)
+                const et = self.check_expression_with_contextual_type(a, f, elems[i], ctx_e)
+                a.push(&ets, if (ctx_e != types.TYPE_ID_NONE and flow.some_type_has_flags(&self, a, ctx_e, tf.TYPE_FLAGS_LITERAL)) et else self.widen_literal_type(et))
+                a.push(&efs, tf.ELEMENT_FLAGS_REQUIRED)
+                i = i + 1
+            }
+            self.suppress_diags = self.suppress_diags - 1
+            src = self.ts.new_tuple_type(a, ets[0..], efs[0..], false)
+        }
+        const target_is_tuple = self.ts.kind(target) == types.TYPE_KIND_TUPLE
+        var target_len: i64 = 0
+        if (target_is_tuple) {
+            target_len = @as(i64, self.ts.tuples[self.ts.data_idx(target)].element_types.len)
+        }
+        var reported = false
+        var i: i64 = 0
+        while (i < @len(elems)) {
+            const e = elems[i]
+            if (f.kind(e) == kind_gen.KIND_OMITTED_EXPRESSION or (target_is_tuple and i >= target_len)) {
+                i = i + 1
+                continue
+            }
+            const check_node = self.get_effective_check_node(f, e)
+            reported = self.elaborate_element(a, f, src, target, check_node, check_node, "", i) or reported
+            i = i + 1
+        }
+        return reported
+    }
+
+    // Go: getEffectiveCheckNode, the argument without parentheses and satisfies.
+    fn get_effective_check_node(self: Checker, f: ast.AstStore, n: ast.NodeId) ast.NodeId {
+        var e = n
+        while (e != ast.NODE_ID_NONE) {
+            const k = f.kind(e)
+            if (k == kind_gen.KIND_PARENTHESIZED_EXPRESSION) {
+                e = f.parenthesized_expression(e).expression
+            } else if (k == kind_gen.KIND_SATISFIES_EXPRESSION) {
+                e = f.satisfies_expression(e).expression
+            } else {
+                break
+            }
+        }
+        return e
+    }
+
+    // Reports the failure at prop when the property name (or the element
+    // index) of source does not fit target's, inside next when it can be.
+    fn elaborate_element(inout self: Checker, a: Allocator, f: ast.AstStore, source: types.TypeId, target: types.TypeId, prop: ast.NodeId, next: ast.NodeId, name: str, index: i64) bool {
+        var target_prop = self.get_elaboration_property_type(a, target, name, index)
+        if (target_prop == types.TYPE_ID_NONE and self.ts.kind(target) == types.TYPE_KIND_UNION) {
+            const best = self.get_best_matching_type(a, source, target)
+            if (best != types.TYPE_ID_NONE) {
+                target_prop = self.get_elaboration_property_type(a, best, name, index)
+            }
+        }
+        if (target_prop == types.TYPE_ID_NONE or self.ts.kind(target_prop) == types.TYPE_KIND_INDEXED_ACCESS) {
+            return false
+        }
+        const source_prop = self.get_elaboration_property_type(a, source, name, index)
+        if (source_prop == types.TYPE_ID_NONE or self.relater.is_type_assignable_to(a, self.ts, source_prop, target_prop)) {
+            return false
+        }
+        if (next != ast.NODE_ID_NONE and self.elaborate_error(a, f, next, source_prop, target_prop, false)) {
+            return true
+        }
+        var specific = source_prop
+        if (next != ast.NODE_ID_NONE) {
+            self.suppress_diags = self.suppress_diags + 1
+            // checkExpressionForMutableLocation: literals widen unless the
+            // contextual type has literals.
+            const raw = self.check_expression_with_contextual_type(a, f, next, source_prop)
+            self.suppress_diags = self.suppress_diags - 1
+            specific = if (flow.some_type_has_flags(&self, a, source_prop, tf.TYPE_FLAGS_LITERAL)) raw else self.widen_literal_type(raw)
+        }
+        if (!self.relater.is_type_assignable_to(a, self.ts, specific, target_prop)) {
+            self.report_not_assignable(a, f, specific, target_prop, prop, false)
+            return true
+        }
+        if (specific != source_prop) {
+            self.report_not_assignable(a, f, source_prop, target_prop, prop, false)
+            return true
+        }
+        return false
+    }
+
+    // The type of property name (or of element index) of t, from a property,
+    // an element or an index signature (Go: getIndexedAccessTypeOrUndefined
+    // for a literal index); a union's only when each member has one.
+    fn get_elaboration_property_type(inout self: Checker, a: Allocator, t: types.TypeId, name: str, index: i64) types.TypeId {
+        if (t == types.TYPE_ID_NONE) {
+            return types.TYPE_ID_NONE
+        }
+        const k = self.ts.kind(t)
+        if (k == types.TYPE_KIND_UNION) {
+            const ms = self.type_members_copy(a, t)
+            defer a.free(ms)
+            var out: Buf(types.TypeId) = .empty
+            defer a.free(out)
+            var mi: i64 = 0
+            while (mi < @len(ms)) {
+                const m = ms[mi]
+                mi = mi + 1
+                const pt = self.get_elaboration_property_type(a, m, name, index)
+                if (pt == types.TYPE_ID_NONE) {
+                    return types.TYPE_ID_NONE
+                }
+                a.push(&out, pt)
+            }
+            return self.ts.get_union_type(a, out[0..])
+        }
+        if (index >= 0) {
+            if (k == types.TYPE_KIND_TUPLE) {
+                const elems = self.ts.type_ids_of(self.ts.tuples[self.ts.data_idx(t)].element_types)
+                return if (index < @len(elems)) elems[index] else types.TYPE_ID_NONE
+            }
+            if (k == types.TYPE_KIND_ARRAY) {
+                return self.ts.arrays[self.ts.data_idx(t)].element_type
+            }
+            if (k == types.TYPE_KIND_OBJECT) {
+                const iis = self.ts.index_infos_of(self.ts.objects[self.ts.data_idx(t)].index_infos)
+                var ni = rel.find_index_info(self.ts, iis, tf.TYPE_FLAGS_NUMBER)
+                if (ni < 0) {
+                    ni = rel.find_index_info(self.ts, iis, tf.TYPE_FLAGS_STRING)
+                }
+                return if (ni >= 0) iis[ni].value_type else types.TYPE_ID_NONE
+            }
+            return types.TYPE_ID_NONE
+        }
+        if (tf.type_flags_has(self.ts.flags(t), tf.TYPE_FLAGS_PRIMITIVE)) {
+            return types.TYPE_ID_NONE
+        }
+        return self.get_property_type(a, t, name)
+    }
+
+    // The contextual type of property name (or element index) in t: of a
+    // union, that of the members that have one (Go:
+    // getTypeOfPropertyOfContextualType maps over the union).
+    fn get_contextual_property_type(inout self: Checker, a: Allocator, t: types.TypeId, name: str, index: i64) types.TypeId {
+        if (t == types.TYPE_ID_NONE or self.ts.kind(t) != types.TYPE_KIND_UNION) {
+            if (index >= 0) {
+                return self.get_elaboration_property_type(a, t, name, index)
+            }
+            return if (t == types.TYPE_ID_NONE) t else self.get_property_type(a, t, name)
+        }
+        const ms = self.type_members_copy(a, t)
+        defer a.free(ms)
+        var out: Buf(types.TypeId) = .empty
+        defer a.free(out)
+        var mi: i64 = 0
+        while (mi < @len(ms)) {
+            const m = ms[mi]
+            mi = mi + 1
+            if (!tf.type_flags_has(self.ts.flags(m), tf.TYPE_FLAGS_PRIMITIVE)) {
+                const pt = self.get_contextual_property_type(a, m, name, index)
+                if (pt != types.TYPE_ID_NONE) {
+                    a.push(&out, pt)
+                }
+            }
+        }
+        if (@len(out) == 0) {
+            return types.TYPE_ID_NONE
+        }
+        return self.ts.get_union_type(a, out[0..])
+    }
+
+    // Go: getBestMatchingType, the member of the union target that source
+    // is meant to be.
+    fn get_best_matching_type(inout self: Checker, a: Allocator, source: types.TypeId, target: types.TypeId) types.TypeId {
+        var t = self.find_matching_discriminant_type(a, source, target)
+        if (t != types.TYPE_ID_NONE) {
+            return t
+        }
+        const ms = self.type_members_copy(a, target)
+        defer a.free(ms)
+        // findMatchingTypeReferenceOrTypeAliasReference
+        const source_kind = self.ts.kind(source)
+        var mi: i64 = 0
+        while (mi < @len(ms)) {
+            const m = ms[mi]
+            mi = mi + 1
+            const mk = self.ts.kind(m)
+            if (source_kind == types.TYPE_KIND_ARRAY and mk == types.TYPE_KIND_ARRAY) {
+                return m
+            }
+            if (source_kind == types.TYPE_KIND_OBJECT and mk == types.TYPE_KIND_OBJECT) {
+                const sn = self.ts.objects[self.ts.data_idx(source)].name
+                if (@len(sn) != 0 and sn == self.ts.objects[self.ts.data_idx(m)].name) {
+                    return m
+                }
+                const sa = self.ts.alias(source)
+                const ma = self.ts.alias(m)
+                if (sa != 0 and ma != 0 and self.ts.aliases[@as(i64, sa)].name == self.ts.aliases[@as(i64, ma)].name) {
+                    return m
+                }
+            }
+        }
+        // findBestTypeForObjectLiteral
+        if (tf.object_flags_has(self.ts.object_flags(source), tf.OBJECT_FLAGS_OBJECT_LITERAL)) {
+            var has_array_like = false
+            for (ms) |m| {
+                if (self.is_array_like_type(a, m)) {
+                    has_array_like = true
+                }
+            }
+            if (has_array_like) {
+                var ai: i64 = 0
+                while (ai < @len(ms)) {
+                    const m = ms[ai]
+                    ai = ai + 1
+                    if (!self.is_array_like_type(a, m)) {
+                        return m
+                    }
+                }
+            }
+        }
+        // findBestTypeForInvokable
+        if (@len(self.object_signatures(source, tf.SIGNATURE_KIND_CALL)) != 0) {
+            var ci: i64 = 0
+            while (ci < @len(ms)) {
+                const m = ms[ci]
+                ci = ci + 1
+                if (@len(self.object_signatures(m, tf.SIGNATURE_KIND_CALL)) != 0) {
+                    return m
+                }
+            }
+        }
+        if (@len(self.object_signatures(source, tf.SIGNATURE_KIND_CONSTRUCT)) != 0) {
+            var ni: i64 = 0
+            while (ni < @len(ms)) {
+                const m = ms[ni]
+                ni = ni + 1
+                if (@len(self.object_signatures(m, tf.SIGNATURE_KIND_CONSTRUCT)) != 0) {
+                    return m
+                }
+            }
+        }
+        // findMostOverlappyType: the object member sharing most property names.
+        t = types.TYPE_ID_NONE
+        if (source_kind == types.TYPE_KIND_ARRAY or source_kind == types.TYPE_KIND_TUPLE) {
+            // An array's keys overlap any other array's.
+            var ai2: i64 = 0
+            while (ai2 < @len(ms)) {
+                const mk = self.ts.kind(ms[ai2])
+                if (mk == types.TYPE_KIND_ARRAY or mk == types.TYPE_KIND_TUPLE) {
+                    return ms[ai2]
+                }
+                ai2 = ai2 + 1
+            }
+        }
+        if (source_kind == types.TYPE_KIND_OBJECT) {
+            var matching: i64 = 0
+            for (ms) |m| {
+                if (self.ts.kind(m) == types.TYPE_KIND_OBJECT) {
+                    var count: i64 = 0
+                    const tobj = self.ts.objects[self.ts.data_idx(m)]
+                    const tprops = self.ts.props_of(tobj.props)
+                    const has_string_index = rel.find_index_info(self.ts, self.ts.index_infos_of(tobj.index_infos), tf.TYPE_FLAGS_STRING) >= 0
+                    for (self.ts.props_of(self.ts.objects[self.ts.data_idx(source)].props)) |sp| {
+                        if (has_string_index or rel.find_prop_by_name(tprops, sp.name) >= 0) {
+                            count = count + 1
+                        }
+                    }
+                    if (count > 0 and count >= matching) {
+                        t = m
+                        matching = count
+                    }
+                }
+            }
+        }
+        return t
+    }
+
+    // Go: findMatchingDiscriminantType, by the discriminant properties of
+    // source (discriminateTypeByDiscriminableItems).
+    fn find_matching_discriminant_type(inout self: Checker, a: Allocator, source: types.TypeId, target: types.TypeId) types.TypeId {
+        if (self.ts.kind(source) != types.TYPE_KIND_OBJECT) {
+            return types.TYPE_ID_NONE
+        }
+        var names: Buf(str) = .empty
+        defer a.free(names)
+        var src_types: Buf(types.TypeId) = .empty
+        defer a.free(src_types)
+        for (self.ts.props_of(self.ts.objects[self.ts.data_idx(source)].props)) |sp| {
+            a.push(&names, sp.name)
+            a.push(&src_types, sp.type_id)
+        }
+        const ms = self.type_members_copy(a, target)
+        defer a.free(ms)
+        // 1 included, 0 excluded, 2 maybe
+        var include: Buf(i64) = .empty
+        defer a.free(include)
+        for (ms) |m| {
+            a.push(&include, if (tf.type_flags_has(self.ts.flags(m), tf.TYPE_FLAGS_PRIMITIVE) or tf.type_flags_has(self.ts.flags(m), tf.TYPE_FLAGS_NEVER)) 0 else 1)
+        }
+        var any_discriminant = false
+        var n: i64 = 0
+        while (n < @len(names)) {
+            if (!flow.is_discriminant_property(&self, a, target, names[n])) {
+                n = n + 1
+                continue
+            }
+            any_discriminant = true
+            var matched = false
+            var i: i64 = 0
+            while (i < @len(ms)) {
+                if (include[i] != 0) {
+                    const tt = self.get_property_type(a, ms[i], names[n])
+                    if (tt != types.TYPE_ID_NONE) {
+                        if (self.relater.is_type_assignable_to(a, self.ts, src_types[n], tt)) {
+                            matched = true
+                        } else {
+                            include[i] = 2
+                        }
+                    }
+                }
+                i = i + 1
+            }
+            i = 0
+            while (i < @len(ms)) {
+                if (include[i] == 2) {
+                    include[i] = if (matched) 0 else 1
+                }
+                i = i + 1
+            }
+            n = n + 1
+        }
+        if (!any_discriminant) {
+            return types.TYPE_ID_NONE
+        }
+        var filtered: Buf(types.TypeId) = .empty
+        defer a.free(filtered)
+        var excluded = false
+        var i: i64 = 0
+        while (i < @len(ms)) {
+            if (include[i] == 0) {
+                excluded = true
+            } else {
+                a.push(&filtered, ms[i])
+            }
+            i = i + 1
+        }
+        if (!excluded or @len(filtered) == 0) {
+            return types.TYPE_ID_NONE
+        }
+        return self.ts.get_union_type(a, filtered[0..])
+    }
+
+    fn is_array_like_type(inout self: Checker, a: Allocator, t: types.TypeId) bool {
+        const k = self.ts.kind(t)
+        if (k == types.TYPE_KIND_ARRAY or k == types.TYPE_KIND_TUPLE) {
+            return true
+        }
+        if (tf.type_flags_has(self.ts.flags(t), tf.TYPE_FLAGS_NULLABLE)) {
+            return false
+        }
+        const any_ro = self.ts.new_array_type(a, self.ts.any_type, true)
+        return self.relater.is_type_assignable_to(a, self.ts, t, any_ro)
+    }
+
+    fn elaborate_arrow_function(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, source: types.TypeId, target: types.TypeId) bool {
+        const af = f.arrow_function(node)
+        // Not a block body or annotated parameters.
+        if (af.body == ast.NODE_ID_NONE or f.kind(af.body) == kind_gen.KIND_BLOCK) {
+            return false
+        }
+        for (f.node_list_nodes(af.parameters)) |p| {
+            if (f.parameter_declaration(p).type_ != ast.NODE_ID_NONE) {
+                return false
+            }
+        }
+        const src_sigs = self.object_signatures(source, tf.SIGNATURE_KIND_CALL)
+        if (@len(src_sigs) != 1) {
+            return false
+        }
+        const source_return = self.ts.signature(src_sigs[0]).return_type
+        var rets: Buf(types.TypeId) = .empty
+        defer a.free(rets)
+        for (self.object_signatures(target, tf.SIGNATURE_KIND_CALL)) |sg| {
+            a.push(&rets, self.ts.signature(sg).return_type)
+        }
+        if (@len(rets) == 0) {
+            return false
+        }
+        const target_return = self.ts.get_union_type(a, rets[0..])
+        if (self.relater.is_type_assignable_to(a, self.ts, source_return, target_return)) {
+            return false
+        }
+        if (self.elaborate_error(a, f, af.body, source_return, target_return, false)) {
+            return true
+        }
+        self.report_not_assignable(a, f, source_return, target_return, af.body, false)
+        return true
     }
 
     // An array literal checked against a tuple type is a tuple (Go: checkArrayLiteral
@@ -3609,7 +4336,7 @@ const Checker = struct {
                     _ = self.check_expression(a, f, pa.initializer)
                     continue
                 }
-                const ctx_prop = self.get_property_type(a, contextual_type, name)
+                const ctx_prop = self.get_contextual_property_type(a, contextual_type, name, -1)
                 const raw_val = self.check_expression_with_contextual_type(a, f, pa.initializer, ctx_prop)
                 const keep_literal = ctx_prop != types.TYPE_ID_NONE and flow.some_type_has_flags(&self, a, ctx_prop, tf.TYPE_FLAGS_LITERAL)
                 a.push(&props, types.PropertyInfo{
@@ -3884,7 +4611,7 @@ const Checker = struct {
                         self.error_at_node(a, f, be.left, dg.CANNOT_ASSIGN_TO_0_BECAUSE_IT_IS_A_CONSTANT, [_]str{ nm }[0..])
                         return right_t
                     }
-                    self.check_assignable(a, f, right_t, self.values[idx].type_id, be.left)
+                    self.check_assignable_and_elaborate(a, f, right_t, self.values[idx].type_id, be.left, be.right)
                     return right_t
                 }
             } else if (f.kind(be.left) == kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION) {
@@ -3906,13 +4633,13 @@ const Checker = struct {
                             self.error_at_node(a, f, pa.name, dg.CANNOT_ASSIGN_TO_0_BECAUSE_IT_IS_A_READ_ONLY_PROPERTY, [_]str{ prop_name }[0..])
                             return right_t
                         }
-                        self.check_assignable(a, f, right_t, prop_tid, be.left)
+                        self.check_assignable_and_elaborate(a, f, right_t, prop_tid, be.left, be.right)
                         return right_t
                     }
                 }
                 const prop_t = self.get_property_type(a, obj_t, prop_name)
                 if (prop_t != types.TYPE_ID_NONE) {
-                    self.check_assignable(a, f, right_t, prop_t, be.left)
+                    self.check_assignable_and_elaborate(a, f, right_t, prop_t, be.left, be.right)
                     return right_t
                 }
                 const obj_str = self.type_str_leaked(a, obj_t)
@@ -3920,7 +4647,7 @@ const Checker = struct {
                 return right_t
             }
             const left_t = self.check_expression(a, f, be.left)
-            self.check_assignable(a, f, right_t, left_t, be.left)
+            self.check_assignable_and_elaborate(a, f, right_t, left_t, be.left, be.right)
             return right_t
         }
 
@@ -4523,12 +5250,8 @@ const Checker = struct {
             const arg_t = arg_types[i]
             const param_t = rel.get_param_type_at(self.ts, params[0..], i)
             if (param_t != types.TYPE_ID_NONE) {
-                if (!self.relater.is_type_assignable_to(a, self.ts, arg_t, param_t)) {
-                    const disp_arg = self.widen_for_error(arg_t, param_t)
-                    const as_str = self.type_str_leaked(a, disp_arg)
-                    const ps_str = self.type_str_leaked(a, param_t)
-                    self.error_at_node(a, f, args[i], dg.ARGUMENT_OF_TYPE_0_IS_NOT_ASSIGNABLE_TO_PARAMETER_OF_TYPE_1, [_]str{ as_str, ps_str }[0..])
-                }
+                const check_node = self.get_effective_check_node(f, args[i])
+                self.check_related_and_elaborate(a, f, arg_t, param_t, check_node, check_node, true)
             }
             i = i + 1
         }
@@ -4560,18 +5283,47 @@ const Checker = struct {
         if (@len(sigs) == 1) {
             return self.check_signature_call_with(a, f, n, sigs[0], args, type_arg_nodes, arg_types[0..])
         }
+        // No overload applies: TS2769 at the first failing argument of the
+        // last candidate whose argument count fits, else the last candidate's
+        // own error (an argument count).
+        var failed_node = ast.NODE_ID_NONE
+        var failed_return = types.TYPE_ID_NONE
         var i: i64 = 0
         while (i < @len(sigs)) {
             self.suppress_diags = self.suppress_diags + 1
             const before = self.suppressed_count
-            _ = self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
+            self.first_suppressed_node = ast.NODE_ID_NONE
+            const ret = self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
             self.suppress_diags = self.suppress_diags - 1
             if (self.suppressed_count == before) {
                 return self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
             }
+            if (self.arity_fits(sigs[i], @len(args)) and self.first_suppressed_node != ast.NODE_ID_NONE) {
+                failed_node = self.first_suppressed_node
+                failed_return = ret
+            }
             i = i + 1
         }
+        if (failed_node != ast.NODE_ID_NONE) {
+            self.error_at_node(a, f, failed_node, dg.NO_OVERLOAD_MATCHES_THIS_CALL, [_]str{ "" }[0..0])
+            return failed_return
+        }
         return self.check_signature_call_with(a, f, n, sigs[@len(sigs) - 1], args, type_arg_nodes, arg_types[0..])
+    }
+
+    // Whether a signature takes this many arguments.
+    fn arity_fits(self: Checker, sig_id: types.SignatureId, arg_count: i64) bool {
+        const params = self.ts.params_of(self.ts.signature(sig_id).params)
+        var min_args: i64 = 0
+        var i: i64 = 0
+        while (i < @len(params)) {
+            if (!params[i].is_optional and !params[i].is_rest) {
+                min_args = i + 1
+            }
+            i = i + 1
+        }
+        const has_rest = @len(params) > 0 and params[@len(params) - 1].is_rest
+        return arg_count >= min_args and (has_rest or arg_count <= @len(params))
     }
 
     fn check_call_expression(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId) types.TypeId {
@@ -4817,6 +5569,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .pending_constraint_checks = .empty,
         .current_function_async = false,
         .constraint_depth = 0,
+        .first_suppressed_node = ast.NODE_ID_NONE,
         .global_array_type = types.TYPE_ID_NONE,
         .global_readonly_array_type = types.TYPE_ID_NONE,
         .global_string_type = types.TYPE_ID_NONE,
@@ -4839,6 +5592,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .infer_type_params = .empty,
         .inferred_returns = .empty,
         .instantiation_depth = 0,
+        .alias_refs = .empty,
         .module_links = .empty,
         .file_exports = .empty,
         .export_entries = .empty,
@@ -4929,6 +5683,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
     a.free(c.flow_loop_stack)
     a.free(c.flow_loop_types)
     a.free(c.tp_pool)
+    a.free(c.alias_refs)
     a.free(c.infer_type_params)
     a.free(c.inferred_returns)
     a.free(c.module_links)

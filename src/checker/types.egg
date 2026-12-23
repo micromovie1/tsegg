@@ -296,6 +296,133 @@ const TypeStore = struct {
         return nid
     }
 
+    // Replaces each of from (the placeholders a type alias's references to
+    // itself were given while it was resolved) with its to, throughout the
+    // types reachable from roots: the alias's type becomes cyclic. Types
+    // older than every placeholder cannot hold one.
+    fn replace_placeholders(inout self: TypeStore, a: Allocator, roots: []TypeId, from: []TypeId, to: []TypeId) void {
+        if (@len(from) == 0) {
+            return
+        }
+        var base = @as(i64, @as(u32, from[0]))
+        for (from) |p| {
+            if (@as(i64, @as(u32, p)) < base) {
+                base = @as(i64, @as(u32, p))
+            }
+        }
+        var seen: Buf(bool) = .empty
+        defer a.free(seen)
+        var si = base
+        while (si < @len(self.headers)) {
+            a.push(&seen, false)
+            si = si + 1
+        }
+        var stack: Buf(TypeId) = .empty
+        defer a.free(stack)
+        for (roots) |r| {
+            a.push(&stack, replaced_type(from, to, r))
+        }
+        while (@len(stack) > 0) {
+            const id = stack[@len(stack) - 1]
+            _ = a.pop(&stack)
+            const n = @as(i64, @as(u32, id))
+            if (n < base or n - base >= @len(seen)) {
+                continue
+            }
+            if (seen[n - base]) {
+                continue
+            }
+            seen[n - base] = true
+            const al = @as(i64, self.headers[n].alias)
+            if (al != 0) {
+                self.replace_in_type_ids(a, self.aliases[al].type_args, from, to, &stack)
+            }
+            const di = self.data_idx(id)
+            switch (self.kind(id)) {
+                TYPE_KIND_TYPE_PARAMETER => {
+                    self.type_params[di].constraint = self.replace_one(a, self.type_params[di].constraint, from, to, &stack)
+                    self.type_params[di].default_type = self.replace_one(a, self.type_params[di].default_type, from, to, &stack)
+                }
+                TYPE_KIND_OBJECT => {
+                    const obj = self.objects[di]
+                    self.replace_in_type_ids(a, obj.type_args, from, to, &stack)
+                    var k = @as(i64, obj.props.start)
+                    while (k < @as(i64, obj.props.start) + @as(i64, obj.props.len)) {
+                        self.prop_pool[k].type_id = self.replace_one(a, self.prop_pool[k].type_id, from, to, &stack)
+                        k = k + 1
+                    }
+                    k = @as(i64, obj.index_infos.start)
+                    while (k < @as(i64, obj.index_infos.start) + @as(i64, obj.index_infos.len)) {
+                        self.index_info_pool[k].value_type = self.replace_one(a, self.index_info_pool[k].value_type, from, to, &stack)
+                        k = k + 1
+                    }
+                    self.replace_in_signatures(a, obj.call_sigs, from, to, &stack)
+                    self.replace_in_signatures(a, obj.construct_sigs, from, to, &stack)
+                }
+                TYPE_KIND_ARRAY => {
+                    self.arrays[di].element_type = self.replace_one(a, self.arrays[di].element_type, from, to, &stack)
+                }
+                TYPE_KIND_TUPLE => {
+                    self.replace_in_type_ids(a, self.tuples[di].element_types, from, to, &stack)
+                }
+                TYPE_KIND_UNION, TYPE_KIND_INTERSECTION => {
+                    self.replace_in_type_ids(a, self.unions_intersections[di].types, from, to, &stack)
+                }
+                TYPE_KIND_INDEX => {
+                    self.index_types[di].target = self.replace_one(a, self.index_types[di].target, from, to, &stack)
+                }
+                TYPE_KIND_INDEXED_ACCESS => {
+                    self.indexed_accesses[di].object_type = self.replace_one(a, self.indexed_accesses[di].object_type, from, to, &stack)
+                    self.indexed_accesses[di].index_type = self.replace_one(a, self.indexed_accesses[di].index_type, from, to, &stack)
+                }
+                TYPE_KIND_CONDITIONAL => {
+                    self.conditionals[di].check_type = self.replace_one(a, self.conditionals[di].check_type, from, to, &stack)
+                    self.conditionals[di].extends_type = self.replace_one(a, self.conditionals[di].extends_type, from, to, &stack)
+                    self.conditionals[di].true_type = self.replace_one(a, self.conditionals[di].true_type, from, to, &stack)
+                    self.conditionals[di].false_type = self.replace_one(a, self.conditionals[di].false_type, from, to, &stack)
+                }
+                TYPE_KIND_MAPPED => {
+                    self.mappeds[di].constraint_type = self.replace_one(a, self.mappeds[di].constraint_type, from, to, &stack)
+                    self.mappeds[di].template_type = self.replace_one(a, self.mappeds[di].template_type, from, to, &stack)
+                    self.mappeds[di].modifiers_type = self.replace_one(a, self.mappeds[di].modifiers_type, from, to, &stack)
+                }
+                else => {}
+            }
+        }
+    }
+
+    fn replace_one(self: TypeStore, a: Allocator, id: TypeId, from: []TypeId, to: []TypeId, inout stack: Buf(TypeId)) TypeId {
+        const t = replaced_type(from, to, id)
+        if (t != TYPE_ID_NONE) {
+            a.push(&stack, t)
+        }
+        return t
+    }
+
+    fn replace_in_type_ids(inout self: TypeStore, a: Allocator, sp: Span, from: []TypeId, to: []TypeId, inout stack: Buf(TypeId)) void {
+        var k = @as(i64, sp.start)
+        while (k < @as(i64, sp.start) + @as(i64, sp.len)) {
+            self.type_id_pool[k] = self.replace_one(a, self.type_id_pool[k], from, to, &stack)
+            k = k + 1
+        }
+    }
+
+    fn replace_in_signatures(inout self: TypeStore, a: Allocator, sp: Span, from: []TypeId, to: []TypeId, inout stack: Buf(TypeId)) void {
+        var k = @as(i64, sp.start)
+        while (k < @as(i64, sp.start) + @as(i64, sp.len)) {
+            const si = @as(i64, @as(u32, self.sig_id_pool[k]))
+            const sig = self.signatures[si]
+            self.replace_in_type_ids(a, sig.type_params, from, to, &stack)
+            var p = @as(i64, sig.params.start)
+            while (p < @as(i64, sig.params.start) + @as(i64, sig.params.len)) {
+                self.param_pool[p].type_id = self.replace_one(a, self.param_pool[p].type_id, from, to, &stack)
+                p = p + 1
+            }
+            self.signatures[si].return_type = self.replace_one(a, sig.return_type, from, to, &stack)
+            k = k + 1
+        }
+    }
+
     fn get_index_type_deferred(inout self: TypeStore, a: Allocator, target: TypeId) TypeId {
         var i: i64 = 1
         while (i < @len(self.headers)) {
@@ -1569,4 +1696,16 @@ fn type_to_string(a: Allocator, ts: TypeStore, id: TypeId) Buf(u8) {
     var out: Buf(u8) = .empty
     write_type(a, ts, id, &out)
     return out
+}
+
+// id, or its replacement when it is one of from.
+fn replaced_type(from: []TypeId, to: []TypeId, id: TypeId) TypeId {
+    var i: i64 = 0
+    while (i < @len(from)) {
+        if (from[i] == id) {
+            return to[i]
+        }
+        i = i + 1
+    }
+    return id
 }

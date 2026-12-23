@@ -14,16 +14,15 @@ is checked against what the Go code does.
 | Scanner, parser (with JSDoc), binder | ported |
 | tsconfig.json and command line parsing | ported |
 | Program: file loading, module resolution, lib files | ported |
-| Checker | in progress: a simplified checker with control-flow narrowing, generic inference, type operators, cross-file checking, and the lib files (merged declarations, apparent types, overloads) |
+| Checker | in progress: a simplified checker with control-flow narrowing, generic inference, type operators, cross-file checking, recursive type aliases, errors elaborated into literals, and the lib files (merged declarations, apparent types, overloads) |
 | JavaScript emit | ESNext output: type erasure, enums and namespaces, parameter properties, const enum inlining |
 | `tsc` command line | ported, without `--build`, `--watch` and `--init` |
 
 Not there yet: declaration files, source maps, the CommonJS module
 transform and downleveling to targets before ESNext, import elision,
-incremental builds. In the checker, a type alias that refers to itself
-through a member, an array or a conditional type is `any` at that point
-(Go resolves it lazily), and a call that fits no overload reports against
-the last one rather than with TS2769.
+incremental builds. In the checker, a generic type alias that refers to
+itself with other type arguments built from its own (`Pair<T[]>` inside
+`Pair<T>`) is `any` at that point, as Go resolves it lazily.
 
 ## Using it
 

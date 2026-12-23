@@ -16,3 +16,34 @@ file /use/a.ts
 file /async/a.ts
   semantic TS2322 /async/a.ts(70,76): Type 'number' is not assignable to type 'void'.
   semantic TS2322 /async/a.ts(213,214): Type 'number' is not assignable to type 'string'.
+=== /overload/tsconfig.json
+file /overload/a.ts
+  semantic TS2769 /overload/a.ts(80,84): No overload matches this call.
+  semantic TS2322 /overload/a.ts(93,94): Type 'number' is not assignable to type 'boolean'.
+  semantic TS2769 /overload/a.ts(126,127): No overload matches this call.
+=== /recursive/tsconfig.json
+file /recursive/a.ts
+  semantic TS2322 /recursive/a.ts(132,135): Type '{ a: (number | undefined)[]; }' is not assignable to type 'Json'.
+  semantic TS2322 /recursive/a.ts(266,271): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /recursive/a.ts(378,379): Type 'number' is not assignable to type 'string'.
+=== /elaborate/tsconfig.json
+file /elaborate/a.ts
+  semantic TS2322 /elaborate/a.ts(27,28): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(76,77): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /elaborate/a.ts(111,114): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(153,154): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /elaborate/a.ts(256,257): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(310,311): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(352,355): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(406,408): Type '() => number' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(449,450): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(498,499): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(555,557): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(633,634): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /elaborate/a.ts(672,673): Type 'string' is not assignable to type 'number'.
+=== /recursive2/tsconfig.json
+file /recursive2/a.ts
+  semantic TS2322 /recursive2/a.ts(116,121): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /recursive2/a.ts(231,232): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /recursive2/a.ts(511,512): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /recursive2/a.ts(590,591): Type 'number' is not assignable to type 'Nested'.
