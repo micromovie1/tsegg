@@ -77,6 +77,17 @@ const TypeBinding = struct {
     placeholder: types.TypeId // what a type alias's references to itself are while it is resolved
 }
 
+// An object instantiation being made: source instantiated with
+// instantiation_pool[start..] (tps_len type parameters, then targs_len
+// type arguments).
+const Instantiation = struct {
+    source: types.TypeId
+    start: i64
+    tps_len: i64
+    targs_len: i64
+    result: types.TypeId
+}
+
 // A reference to a type alias inside its own declaration, in a position Go
 // resolves lazily (an array element, a member, a conditional type): a
 // placeholder, replaced by the alias's type (instantiated with the
@@ -224,6 +235,9 @@ const Checker = struct {
     inferred_returns: Buf(types.TypeId)
     instantiation_depth: i64
     alias_refs: Buf(AliasRef)
+    // The object instantiations being made, by source and mapper.
+    instantiations: Buf(Instantiation)
+    instantiation_pool: Buf(types.TypeId)
     // Cross-file: the program's module resolutions, each checked module's
     // exports, and namespace imports (for qualified type names).
     module_links: Buf(ModuleLink)
@@ -247,6 +261,8 @@ const Checker = struct {
         a.free(self.flow_loop_types)
         a.free(self.tp_pool)
         a.free(self.alias_refs)
+        a.free(self.instantiations)
+        a.free(self.instantiation_pool)
         a.free(self.pending_globals)
         a.free(self.redeclared)
         a.free(self.script_files)
@@ -434,7 +450,9 @@ const Checker = struct {
                             self.type_bindings[i].alias_name = name
                             self.type_bindings[i].alias_tps_start = self.last_alias_tps_start
                             self.type_bindings[i].alias_tps_len = self.last_alias_tps_len
-                            self.resolve_alias_refs(a, i, resolved)
+                            const final_t = self.resolve_alias_refs(a, i, resolved)
+                            self.type_bindings[i].type_id = final_t
+                            return final_t
                         }
                         return resolved
                     }
@@ -473,7 +491,7 @@ const Checker = struct {
     // Replaces the placeholders of the references to the type alias of
     // binding inside its declaration with its resolved type (instantiated
     // with their type arguments, when they are not its own type parameters).
-    fn resolve_alias_refs(inout self: Checker, a: Allocator, binding: i64, resolved: types.TypeId) void {
+    fn resolve_alias_refs(inout self: Checker, a: Allocator, binding: i64, resolved_in: types.TypeId) types.TypeId {
         var tps: Buf(types.TypeId) = .empty
         defer a.free(tps)
         var k: i64 = 0
@@ -482,6 +500,22 @@ const Checker = struct {
             k = k + 1
         }
         const name = self.type_bindings[binding].alias_name
+        var has_refs = false
+        for (self.alias_refs[0..]) |r| {
+            if (r.binding == binding) {
+                has_refs = true
+            }
+        }
+        if (!has_refs) {
+            return resolved_in
+        }
+        // A recursive array or tuple alias is written by its name, as Go's
+        // deferred type reference carries the alias.
+        var resolved = resolved_in
+        const rk = self.ts.kind(resolved)
+        if ((rk == types.TYPE_KIND_ARRAY or rk == types.TYPE_KIND_TUPLE) and self.ts.alias(resolved) == 0) {
+            resolved = self.ts.with_alias(a, resolved, name, tps[0..])
+        }
         var target = resolved
         if (@len(tps) > 0 and self.is_aliasable_type(resolved)) {
             target = self.ts.with_alias(a, resolved, name, tps[0..])
@@ -551,6 +585,13 @@ const Checker = struct {
             a.push(&self.alias_refs, r)
         }
         self.ts.replace_placeholders(a, roots[0..], from[0..], to[0..])
+        // Aliases resolved to a placeholder (type B = A inside A).
+        var bi: i64 = 0
+        while (bi < @len(self.type_bindings)) {
+            self.type_bindings[bi].type_id = types.replaced_type(from[0..], to[0..], self.type_bindings[bi].type_id)
+            bi = bi + 1
+        }
+        return resolved
     }
 
     fn resolve_type_decl(inout self: Checker, a: Allocator, f: ast.AstStore, s: ast.NodeId, decl_depth: i64) types.TypeId {
@@ -672,8 +713,31 @@ const Checker = struct {
     }
 
     fn instantiate_object_type(inout self: Checker, a: Allocator, id: types.TypeId, tps: []types.TypeId, targs: []types.TypeId, name: str, type_args: []types.TypeId, as_reference: bool) types.TypeId {
-        const obj = self.ts.objects[self.ts.data_idx(id)]
+        const shell = self.new_object_shell(a, id, name, type_args, as_reference)
+        self.fill_instantiated_object(a, id, shell, tps, targs)
+        return shell
+    }
+
+    // An object type like id's without members yet, so that a recursive
+    // instantiation can refer to it before its members are made.
+    fn new_object_shell(inout self: Checker, a: Allocator, id: types.TypeId, name: str, type_args: []types.TypeId, as_reference: bool) types.TypeId {
         const obj_flags = self.ts.object_flags(id)
+        return self.ts.new_object_type(
+            a,
+            if (as_reference) obj_flags | tf.OBJECT_FLAGS_REFERENCE else obj_flags,
+            name,
+            [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
+            type_args,
+            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+            [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
+            [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
+            [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
+        )
+    }
+
+    // Gives shell the members of id instantiated with the mapper.
+    fn fill_instantiated_object(inout self: Checker, a: Allocator, id: types.TypeId, shell: types.TypeId, tps: []types.TypeId, targs: []types.TypeId) void {
+        const obj = self.ts.objects[self.ts.data_idx(id)]
         var snap_props: Buf(types.PropertyInfo) = .empty
         defer a.free(snap_props)
         for (self.ts.props_of(obj.props)) |p| {
@@ -724,17 +788,15 @@ const Checker = struct {
         for (snap_ks) |sg| {
             a.push(&new_ks, self.instantiate_signature(a, sg, tps, targs))
         }
-        return self.ts.new_object_type(
-            a,
-            if (as_reference) obj_flags | tf.OBJECT_FLAGS_REFERENCE else obj_flags,
-            name,
-            [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
-            type_args,
-            new_props[0..],
-            new_cs[0..],
-            new_ks[0..],
-            new_ii[0..],
-        )
+        const pr_span = self.ts.push_props(a, new_props[0..])
+        const cs_span = self.ts.push_sig_ids(a, new_cs[0..])
+        const ks_span = self.ts.push_sig_ids(a, new_ks[0..])
+        const ii_span = self.ts.push_index_infos(a, new_ii[0..])
+        const si = self.ts.data_idx(shell)
+        self.ts.objects[si].props = pr_span
+        self.ts.objects[si].call_sigs = cs_span
+        self.ts.objects[si].construct_sigs = ks_span
+        self.ts.objects[si].index_infos = ii_span
     }
 
     fn instantiate_signature(inout self: Checker, a: Allocator, sig_id: types.SignatureId, tps: []types.TypeId, targs: []types.TypeId) types.SignatureId {
@@ -855,6 +917,29 @@ const Checker = struct {
         return result
     }
 
+    fn find_instantiation(self: Checker, id: types.TypeId, tps: []types.TypeId, targs: []types.TypeId) types.TypeId {
+        for (self.instantiations[0..]) |m| {
+            if (m.source != id or m.tps_len != @len(tps) or m.targs_len != @len(targs)) {
+                continue
+            }
+            var same = true
+            var k: i64 = 0
+            while (k < @len(tps) and same) {
+                same = self.instantiation_pool[m.start + k] == tps[k]
+                k = k + 1
+            }
+            k = 0
+            while (k < @len(targs) and same) {
+                same = self.instantiation_pool[m.start + @len(tps) + k] == targs[k]
+                k = k + 1
+            }
+            if (same) {
+                return m.result
+            }
+        }
+        return types.TYPE_ID_NONE
+    }
+
     fn instantiate_type_worker(inout self: Checker, a: Allocator, id: types.TypeId, tps: []types.TypeId, targs: []types.TypeId) types.TypeId {
         switch (self.ts.kind(id)) {
             types.TYPE_KIND_TYPE_PARAMETER => {
@@ -920,8 +1005,29 @@ const Checker = struct {
                     new_targs[i] = self.instantiate_type(a, new_targs[i], tps, targs)
                     i = i + 1
                 }
-                const result = self.instantiate_object_type(a, id, tps, targs, obj.name, new_targs[0..], false)
-                return self.instantiate_alias(a, id, result, tps, targs)
+                // An object reached again while its own instantiation with the
+                // same mapper is being made is that instantiation: recursive
+                // types stay cyclic.
+                const memo = self.find_instantiation(id, tps, targs)
+                if (memo != types.TYPE_ID_NONE) {
+                    return memo
+                }
+                const shell = self.new_object_shell(a, id, obj.name, new_targs[0..], false)
+                const result = self.instantiate_alias(a, id, shell, tps, targs)
+                const start = @len(self.instantiation_pool)
+                for (tps) |t| {
+                    a.push(&self.instantiation_pool, t)
+                }
+                for (targs) |t| {
+                    a.push(&self.instantiation_pool, t)
+                }
+                a.push(&self.instantiations, Instantiation{ .source = id, .start = start, .tps_len = @len(tps), .targs_len = @len(targs), .result = result })
+                self.fill_instantiated_object(a, id, shell, tps, targs)
+                _ = a.pop(&self.instantiations)
+                while (@len(self.instantiation_pool) > start) {
+                    _ = a.pop(&self.instantiation_pool)
+                }
+                return result
             }
             types.TYPE_KIND_INDEX => {
                 const target = self.ts.index_types[self.ts.data_idx(id)].target
@@ -2401,14 +2507,23 @@ const Checker = struct {
                 has_overloads = true
             }
         }
+        // Signatures with a literal type parameter come first, each kind in
+        // declaration order (reorderCandidates).
         var sigs: Buf(types.SignatureId) = .empty
         defer a.free(sigs)
-        for (decls) |d| {
-            const fd = f.function_declaration(d)
-            if (has_overloads and fd.body != ast.NODE_ID_NONE) {
-                continue
+        var pass: i64 = 0
+        while (pass < 2) {
+            for (decls) |d| {
+                const fd = f.function_declaration(d)
+                if (has_overloads and fd.body != ast.NODE_ID_NONE) {
+                    continue
+                }
+                if (has_literal_type_parameter(f, fd.parameters) != (pass == 0)) {
+                    continue
+                }
+                a.push(&sigs, self.build_signature(a, f, fd.type_parameters, fd.parameters, fd.type_, tf.SIGNATURE_KIND_CALL))
             }
-            a.push(&sigs, self.build_signature(a, f, fd.type_parameters, fd.parameters, fd.type_, tf.SIGNATURE_KIND_CALL))
+            pass = pass + 1
         }
         if (@len(sigs) == 1) {
             return self.ts.new_function_type(a, sigs[0])
@@ -5283,11 +5398,15 @@ const Checker = struct {
         if (@len(sigs) == 1) {
             return self.check_signature_call_with(a, f, n, sigs[0], args, type_arg_nodes, arg_types[0..])
         }
-        // No overload applies: TS2769 at the first failing argument of the
-        // last candidate whose argument count fits, else the last candidate's
-        // own error (an argument count).
+        // No overload applies (Go: reportCallResolutionErrors). Of the
+        // candidates whose argument and type argument counts fit, one that
+        // fails reports its own errors, several TS2769 at the first failing
+        // argument of the last; with none, the last candidate reports its
+        // count error.
         var failed_node = ast.NODE_ID_NONE
         var failed_return = types.TYPE_ID_NONE
+        var failed_count: i64 = 0
+        var failed_sig = types.SIGNATURE_ID_NONE
         var i: i64 = 0
         while (i < @len(sigs)) {
             self.suppress_diags = self.suppress_diags + 1
@@ -5298,17 +5417,39 @@ const Checker = struct {
             if (self.suppressed_count == before) {
                 return self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
             }
-            if (self.arity_fits(sigs[i], @len(args)) and self.first_suppressed_node != ast.NODE_ID_NONE) {
+            if (self.arity_fits(sigs[i], @len(args)) and self.type_argument_arity_fits(sigs[i], @len(type_arg_nodes)) and self.first_suppressed_node != ast.NODE_ID_NONE) {
                 failed_node = self.first_suppressed_node
                 failed_return = ret
+                failed_sig = sigs[i]
+                failed_count = failed_count + 1
             }
             i = i + 1
         }
-        if (failed_node != ast.NODE_ID_NONE) {
+        if (failed_count == 1) {
+            return self.check_signature_call_with(a, f, n, failed_sig, args, type_arg_nodes, arg_types[0..])
+        }
+        if (failed_count > 1) {
             self.error_at_node(a, f, failed_node, dg.NO_OVERLOAD_MATCHES_THIS_CALL, [_]str{ "" }[0..0])
             return failed_return
         }
         return self.check_signature_call_with(a, f, n, sigs[@len(sigs) - 1], args, type_arg_nodes, arg_types[0..])
+    }
+
+    // Whether a signature takes this many type arguments (none are inferred).
+    fn type_argument_arity_fits(self: Checker, sig_id: types.SignatureId, count: i64) bool {
+        if (count == 0) {
+            return true
+        }
+        const tps = self.ts.type_ids_of(self.ts.signature(sig_id).type_params)
+        var min_count: i64 = 0
+        var i: i64 = 0
+        while (i < @len(tps)) {
+            if (self.ts.type_params[self.ts.data_idx(tps[i])].default_type == types.TYPE_ID_NONE) {
+                min_count = i + 1
+            }
+            i = i + 1
+        }
+        return count >= min_count and count <= @len(tps)
     }
 
     // Whether a signature takes this many arguments.
@@ -5380,6 +5521,17 @@ const Checker = struct {
         }
         return self.ts.any_type
     }
+}
+
+// Whether a parameter is written with a literal type (SignatureFlagsHasLiteralTypes).
+fn has_literal_type_parameter(f: ast.AstStore, params: ast.NodeListId) bool {
+    for (f.node_list_nodes(params)) |p| {
+        const pt = f.parameter_declaration(p).type_
+        if (pt != ast.NODE_ID_NONE and f.kind(pt) == kind_gen.KIND_LITERAL_TYPE) {
+            return true
+        }
+    }
+    return false
 }
 
 // An object literal property's name when it is an identifier, a string
@@ -5593,6 +5745,8 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .inferred_returns = .empty,
         .instantiation_depth = 0,
         .alias_refs = .empty,
+        .instantiations = .empty,
+        .instantiation_pool = .empty,
         .module_links = .empty,
         .file_exports = .empty,
         .export_entries = .empty,
@@ -5684,6 +5838,8 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
     a.free(c.flow_loop_types)
     a.free(c.tp_pool)
     a.free(c.alias_refs)
+    a.free(c.instantiations)
+    a.free(c.instantiation_pool)
     a.free(c.infer_type_params)
     a.free(c.inferred_returns)
     a.free(c.module_links)
