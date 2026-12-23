@@ -211,6 +211,7 @@ const Checker = struct {
     constraint_depth: i64 // nesting of get_base_constraint_of_type through type parameters
     first_suppressed_node: ast.NodeId // where the first diagnostic held back by an overload trial was
     arg_failure_node: ast.NodeId // where an overload trial's first argument failure was
+    wrap_no_overload: bool // the diagnostics reported are TS2769 (several overloads failed)
     // The global interfaces of the apparent types (getApparentType), or none.
     global_array_type: types.TypeId
     global_readonly_array_type: types.TypeId
@@ -1738,6 +1739,26 @@ const Checker = struct {
         }
         // Go: createDiagnosticForNode, at scanner.GetErrorRangeForNode.
         const loc = if (node != ast.NODE_ID_NONE) scanner_util.get_error_range_for_node(f, a, self.sf_id, node) else core_text.new_text_range(0, 0)
+        self.add_diagnostic_at(a, loc, msg, args)
+    }
+
+    // A diagnostic at pos..end of the current file (the extra arguments of a call).
+    fn error_at_range(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, pos: i64, end: i64, msg: diagnostics.Message, args: []str) void {
+        if (self.suppress_diags > 0) {
+            self.error_at_node(a, f, node, msg, args)
+            return
+        }
+        self.add_diagnostic_at(a, core_text.new_text_range(pos, end), msg, args)
+    }
+
+    fn add_diagnostic_at(inout self: Checker, a: Allocator, loc: core_text.TextRange, msg: diagnostics.Message, args: []str) void {
+        // Of the last of several failing overloads, each is a TS2769 chain's
+        // head (reportCallResolutionErrors).
+        if (self.wrap_no_overload) {
+            const did = diag.new_diagnostic(&self.diags, a, self.sf_id, loc, dg.NO_OVERLOAD_MATCHES_THIS_CALL, [_]str{ "" }[0..0])
+            a.push(&self.diag_ids, did)
+            return
+        }
         const did = diag.new_diagnostic(&self.diags, a, self.sf_id, loc, msg, args)
         a.push(&self.diag_ids, did)
     }
@@ -5585,20 +5606,35 @@ const Checker = struct {
             }
             i = i + 1
         }
+        // An argument count that does not fit is the only error
+        // (getArgumentArityError): at the call when too few, at the extra
+        // arguments when too many.
         if (has_rest) {
             if (arg_count < min_args) {
                 self.error_at_node(a, f, call_node, dg.EXPECTED_AT_LEAST_0_ARGUMENTS_BUT_GOT_1, [_]str{ int_str_leaked(a, min_args), int_str_leaked(a, arg_count) }[0..])
+                return return_type
             }
         } else if (arg_count < min_args or arg_count > @len(params)) {
-            if (min_args == @len(params)) {
-                self.error_at_node(a, f, call_node, dg.EXPECTED_0_ARGUMENTS_BUT_GOT_1, [_]str{ int_str_leaked(a, min_args), int_str_leaked(a, arg_count) }[0..])
-            } else {
+            var expected = int_str_leaked(a, min_args)
+            if (min_args != @len(params)) {
                 const range_buf = a.concat(int_str_leaked(a, min_args), "-")
                 defer a.free(range_buf)
                 const range_full = a.concat(range_buf[0..], int_str_leaked(a, @len(params)))
                 defer a.free(range_full)
-                self.error_at_node(a, f, call_node, dg.EXPECTED_0_ARGUMENTS_BUT_GOT_1, [_]str{ a.leak(range_full), int_str_leaked(a, arg_count) }[0..])
+                expected = a.leak(range_full)
             }
+            if (arg_count > @len(params)) {
+                const text = f.source_file(self.sf_id).text
+                const pos = tokens.skip_trivia(text, f.pos(args[@len(params)]))
+                var end = f.end(args[arg_count - 1])
+                if (end < pos) {
+                    end = pos
+                }
+                self.error_at_range(a, f, call_node, pos, end, dg.EXPECTED_0_ARGUMENTS_BUT_GOT_1, [_]str{ expected, int_str_leaked(a, arg_count) }[0..])
+            } else {
+                self.error_at_node(a, f, call_node, dg.EXPECTED_0_ARGUMENTS_BUT_GOT_1, [_]str{ expected, int_str_leaked(a, arg_count) }[0..])
+            }
+            return return_type
         }
 
         i = 0
@@ -5612,10 +5648,17 @@ const Checker = struct {
                 const saved_fail = self.arg_failure_node
                 const saved_first = self.first_suppressed_node
                 self.first_suppressed_node = ast.NODE_ID_NONE
+                const diags_before = @len(self.diag_ids)
+                const suppressed_before = self.suppressed_count
                 self.check_related_and_elaborate(a, f, arg_t, param_t, check_node, check_node, true)
                 const got = self.first_suppressed_node
                 self.first_suppressed_node = if (saved_first != ast.NODE_ID_NONE) saved_first else got
                 self.arg_failure_node = if (saved_fail != ast.NODE_ID_NONE) saved_fail else got
+                // The first argument that does not fit is the one reported
+                // (checkApplicableSignature).
+                if (@len(self.diag_ids) != diags_before or self.suppressed_count != suppressed_before) {
+                    break
+                }
             }
             i = i + 1
         }
@@ -5649,10 +5692,9 @@ const Checker = struct {
         }
         // No overload applies (Go: reportCallResolutionErrors). Of the
         // candidates whose argument and type argument counts fit, one that
-        // fails reports its own errors, several TS2769 at the first failing
-        // argument of the last; with none, the last candidate reports its
-        // count error.
-        var failed_node = ast.NODE_ID_NONE
+        // fails its arguments reports its own errors; with several, the last
+        // one's errors are each TS2769. With none, the last candidate
+        // reports its own error (a count or a type argument constraint).
         var failed_return = types.TYPE_ID_NONE
         var failed_count: i64 = 0
         var failed_sig = types.SIGNATURE_ID_NONE
@@ -5669,7 +5711,6 @@ const Checker = struct {
                 return self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
             }
             if (self.arity_fits(sigs[i], @len(args)) and self.type_argument_arity_fits(sigs[i], @len(type_arg_nodes)) and arg_failure != ast.NODE_ID_NONE) {
-                failed_node = arg_failure
                 failed_return = ret
                 failed_sig = sigs[i]
                 failed_count = failed_count + 1
@@ -5680,7 +5721,11 @@ const Checker = struct {
             return self.check_signature_call_with(a, f, n, failed_sig, args, type_arg_nodes, arg_types[0..])
         }
         if (failed_count > 1) {
-            self.error_at_node(a, f, failed_node, dg.NO_OVERLOAD_MATCHES_THIS_CALL, [_]str{ "" }[0..0])
+            // The last such candidate's errors, each as TS2769.
+            const saved_wrap = self.wrap_no_overload
+            self.wrap_no_overload = true
+            _ = self.check_signature_call_with(a, f, n, failed_sig, args, type_arg_nodes, arg_types[0..])
+            self.wrap_no_overload = saved_wrap
             return failed_return
         }
         return self.check_signature_call_with(a, f, n, sigs[@len(sigs) - 1], args, type_arg_nodes, arg_types[0..])
@@ -5992,6 +6037,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .constraint_depth = 0,
         .first_suppressed_node = ast.NODE_ID_NONE,
         .arg_failure_node = ast.NODE_ID_NONE,
+        .wrap_no_overload = false,
         .global_array_type = types.TYPE_ID_NONE,
         .global_readonly_array_type = types.TYPE_ID_NONE,
         .global_string_type = types.TYPE_ID_NONE,
