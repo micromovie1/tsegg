@@ -99,6 +99,7 @@ const AliasRef = struct {
     targs_len: i64
     nodes_start: i64 // the type argument nodes: alias_ref_nodes[start..start+len]
     nodes_len: i64
+    ref_node: ast.NodeId // the type reference, NONE for an instantiated copy
 }
 
 // A module specifier of a file and the file it resolves to (NODE_ID_NONE if unresolved).
@@ -479,7 +480,7 @@ const Checker = struct {
                     if (f.kind(dnode) == kind_gen.KIND_TYPE_ALIAS_DECLARATION) {
                         if (self.deferral_depth > self.type_bindings[i].deferral_at_start) {
                             if (self.type_bindings[i].placeholder == types.TYPE_ID_NONE) {
-                                self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0])
+                                self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0], ast.NODE_ID_NONE)
                             }
                             return self.type_bindings[i].placeholder
                         }
@@ -494,7 +495,7 @@ const Checker = struct {
         return types.TYPE_ID_NONE
     }
 
-    fn new_alias_placeholder(inout self: Checker, a: Allocator, binding: i64, name: str, targs: []types.TypeId, nodes: []ast.NodeId) types.TypeId {
+    fn new_alias_placeholder(inout self: Checker, a: Allocator, binding: i64, name: str, targs: []types.TypeId, nodes: []ast.NodeId, ref_node: ast.NodeId) types.TypeId {
         const p = self.ts.new_type_parameter(a, name, types.TYPE_ID_NONE, types.TYPE_ID_NONE)
         const start = @len(self.tp_pool)
         for (targs) |t| {
@@ -504,7 +505,7 @@ const Checker = struct {
         for (nodes) |nd| {
             a.push(&self.alias_ref_nodes, nd)
         }
-        a.push(&self.alias_refs, AliasRef{ .binding = binding, .placeholder = p, .targs_start = start, .targs_len = @len(targs), .nodes_start = nodes_start, .nodes_len = @len(nodes) })
+        a.push(&self.alias_refs, AliasRef{ .binding = binding, .placeholder = p, .targs_start = start, .targs_len = @len(targs), .nodes_start = nodes_start, .nodes_len = @len(nodes), .ref_node = ref_node })
         return p
     }
 
@@ -526,8 +527,6 @@ const Checker = struct {
         const r = self.alias_refs[ri]
         var new_targs: Buf(types.TypeId) = .empty
         defer a.free(new_targs)
-        var nodes: Buf(ast.NodeId) = .empty
-        defer a.free(nodes)
         var changed = false
         var k: i64 = 0
         while (k < r.targs_len) {
@@ -542,13 +541,9 @@ const Checker = struct {
         if (!changed) {
             return r.placeholder
         }
-        k = 0
-        while (k < r.nodes_len) {
-            a.push(&nodes, self.alias_ref_nodes[r.nodes_start + k])
-            k = k + 1
-        }
+        // The reference itself is checked; its copies are not.
         const name = self.ts.type_params[self.ts.data_idx(r.placeholder)].name
-        return self.new_alias_placeholder(a, r.binding, name, new_targs[0..], nodes[0..])
+        return self.new_alias_placeholder(a, r.binding, name, new_targs[0..], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0], ast.NODE_ID_NONE)
     }
 
     // Replaces the placeholders of the references to the type alias of
@@ -608,6 +603,25 @@ const Checker = struct {
             while (k < r.targs_len) {
                 a.push(&targs, self.tp_pool[r.targs_start + k])
                 k = k + 1
+            }
+            // The argument count, as instantiate_reference checks it.
+            var min_type_args: i64 = 0
+            k = 0
+            while (k < @len(tps)) {
+                if (self.ts.type_params[self.ts.data_idx(tps[k])].default_type == types.TYPE_ID_NONE) {
+                    min_type_args = k + 1
+                }
+                k = k + 1
+            }
+            if (r.ref_node != ast.NODE_ID_NONE and (@len(targs) < min_type_args or @len(targs) > @len(tps))) {
+                if (min_type_args == @len(tps)) {
+                    self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_1_TYPE_ARGUMENT_S, [_]str{ name, int_str_leaked(a, @len(tps)) }[0..])
+                } else {
+                    self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_BETWEEN_1_AND_2_TYPE_ARGUMENTS, [_]str{ name, int_str_leaked(a, min_type_args), int_str_leaked(a, @len(tps)) }[0..])
+                }
+                a.push(&from, r.placeholder)
+                a.push(&to, self.ts.error_type)
+                continue
             }
             // A generic argument is not checked: its base constraint is not
             // resolved here (FlatArray's [-1, 0, ...][Depth]).
@@ -3591,8 +3605,8 @@ const Checker = struct {
     // Name<targs> for a generic type alias, interface or class: checks each type
     // argument against its constraint, then instantiates the declared type.
     fn get_type_from_generic_reference(inout self: Checker, a: Allocator, f: ast.AstStore, ref_node: ast.NodeId, nm: str, found: types.TypeId, targ_nodes: []ast.NodeId) types.TypeId {
-        // A reference with type arguments to an alias inside its own declaration.
-        if (@len(targ_nodes) > 0 and self.ts.kind(found) == types.TYPE_KIND_TYPE_PARAMETER) {
+        // A reference to an alias inside its own declaration.
+        if (self.ts.kind(found) == types.TYPE_KIND_TYPE_PARAMETER) {
             var bj: i64 = @len(self.type_bindings) - 1
             while (bj >= 0) {
                 if (self.type_bindings[bj].name == nm) {
@@ -3602,7 +3616,7 @@ const Checker = struct {
                         for (targ_nodes) |tn| {
                             a.push(&targs, self.get_type_from_type_node(a, f, tn))
                         }
-                        return self.new_alias_placeholder(a, bj, nm, targs[0..], targ_nodes)
+                        return self.new_alias_placeholder(a, bj, nm, targs[0..], targ_nodes, ref_node)
                     }
                     break
                 }
