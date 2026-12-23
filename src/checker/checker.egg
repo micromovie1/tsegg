@@ -210,6 +210,7 @@ const Checker = struct {
     current_function_async: bool
     constraint_depth: i64 // nesting of get_base_constraint_of_type through type parameters
     first_suppressed_node: ast.NodeId // where the first diagnostic held back by an overload trial was
+    arg_failure_node: ast.NodeId // where an overload trial's first argument failure was
     // The global interfaces of the apparent types (getApparentType), or none.
     global_array_type: types.TypeId
     global_readonly_array_type: types.TypeId
@@ -541,6 +542,25 @@ const Checker = struct {
         if (!changed) {
             return r.placeholder
         }
+        // One placeholder for each alias and type arguments, so that
+        // resolving the copies ends.
+        var j: i64 = 0
+        while (j < @len(self.alias_refs)) {
+            const o = self.alias_refs[j]
+            j = j + 1
+            if (o.binding != r.binding or o.targs_len != @len(new_targs)) {
+                continue
+            }
+            var same = true
+            var m: i64 = 0
+            while (m < o.targs_len and same) {
+                same = self.tp_pool[o.targs_start + m] == new_targs[m]
+                m = m + 1
+            }
+            if (same) {
+                return o.placeholder
+            }
+        }
         // The reference itself is checked; its copies are not.
         const name = self.ts.type_params[self.ts.data_idx(r.placeholder)].name
         return self.new_alias_placeholder(a, r.binding, name, new_targs[0..], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0], ast.NODE_ID_NONE)
@@ -585,109 +605,35 @@ const Checker = struct {
         var roots: Buf(types.TypeId) = .empty
         defer a.free(roots)
         a.push(&roots, resolved)
-        var rest: Buf(AliasRef) = .empty
-        defer a.free(rest)
+        // The references, then the copies instantiating them makes (the
+        // next of R<string> inside R<T>), until there are no new ones.
         var refs: Buf(AliasRef) = .empty
         defer a.free(refs)
-        for (self.alias_refs) |r| {
-            if (r.binding == binding) {
-                a.push(&refs, r)
-            } else {
-                a.push(&rest, r)
+        var done: i64 = 0
+        while (true) {
+            var ri: i64 = 0
+            while (ri < @len(self.alias_refs)) {
+                const r = self.alias_refs[ri]
+                ri = ri + 1
+                if (r.binding == binding and !contains_type_id(from[0..], r.placeholder) and !alias_ref_listed(refs[0..], r.placeholder)) {
+                    a.push(&refs, r)
+                }
+            }
+            if (done == @len(refs)) {
+                break
+            }
+            while (done < @len(refs)) {
+                const r = refs[done]
+                done = done + 1
+                self.resolve_alias_ref(a, f, r, tps[0..], resolved, target, name, &from, &to, &roots)
             }
         }
-        for (refs) |r| {
-            var targs: Buf(types.TypeId) = .empty
-            defer a.free(targs)
-            k = 0
-            while (k < r.targs_len) {
-                a.push(&targs, self.tp_pool[r.targs_start + k])
-                k = k + 1
+        var rest: Buf(AliasRef) = .empty
+        defer a.free(rest)
+        for (self.alias_refs[0..]) |r| {
+            if (r.binding != binding) {
+                a.push(&rest, r)
             }
-            // The argument count, as instantiate_reference checks it.
-            var min_type_args: i64 = 0
-            k = 0
-            while (k < @len(tps)) {
-                if (self.ts.type_params[self.ts.data_idx(tps[k])].default_type == types.TYPE_ID_NONE) {
-                    min_type_args = k + 1
-                }
-                k = k + 1
-            }
-            if (r.ref_node != ast.NODE_ID_NONE and (@len(targs) < min_type_args or @len(targs) > @len(tps))) {
-                if (min_type_args == @len(tps)) {
-                    self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_1_TYPE_ARGUMENT_S, [_]str{ name, int_str_leaked(a, @len(tps)) }[0..])
-                } else {
-                    self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_BETWEEN_1_AND_2_TYPE_ARGUMENTS, [_]str{ name, int_str_leaked(a, min_type_args), int_str_leaked(a, @len(tps)) }[0..])
-                }
-                a.push(&from, r.placeholder)
-                a.push(&to, self.ts.error_type)
-                continue
-            }
-            // A generic argument is not checked: its base constraint is not
-            // resolved here (FlatArray's [-1, 0, ...][Depth]).
-            var generic_arg = false
-            for (targs[0..]) |ta| {
-                if (self.is_generic_type(a, ta)) {
-                    generic_arg = true
-                }
-            }
-            if (r.nodes_len > 0 and !generic_arg) {
-                var nodes: Buf(ast.NodeId) = .empty
-                defer a.free(nodes)
-                k = 0
-                while (k < r.nodes_len) {
-                    a.push(&nodes, self.alias_ref_nodes[r.nodes_start + k])
-                    k = k + 1
-                }
-                self.check_type_argument_constraints(a, f, tps[0..], targs[0..], nodes[0..])
-            }
-            // Missing type arguments take their defaults (a bare L is
-            // L<string> for L<T = string>).
-            var all_defaults = true
-            for (tps[0..]) |tp| {
-                if (self.ts.type_params[self.ts.data_idx(tp)].default_type == types.TYPE_ID_NONE) {
-                    all_defaults = false
-                }
-            }
-            if (@len(targs) < @len(tps) and (@len(targs) > 0 or all_defaults)) {
-                k = @len(targs)
-                while (k < @len(tps)) {
-                    const def_t = self.instantiate_type(a, self.ts.type_params[self.ts.data_idx(tps[k])].default_type, tps[0..k], targs[0..])
-                    a.push(&targs, def_t)
-                    k = k + 1
-                }
-            }
-            var same = @len(targs) == 0 or @len(targs) == @len(tps)
-            k = 0
-            while (k < @len(targs) and same) {
-                if (targs[k] != tps[k]) {
-                    same = false
-                }
-                k = k + 1
-            }
-            var t = target
-            var nonuniform = false
-            for (targs[0..]) |ta| {
-                if (!same and self.could_contain_type_parameters(ta, tps[0..], 0)) {
-                    nonuniform = true
-                }
-            }
-            if (nonuniform) {
-                // Pair<T[]> inside Pair<T> is no finite cycle: Go resolves
-                // it lazily, here it stays any.
-                t = self.ts.any_type
-            } else if (!same) {
-                t = self.instantiate_type(a, resolved, tps[0..], targs[0..])
-                if (t != resolved and self.is_aliasable_type(resolved) and self.is_aliasable_type(t)) {
-                    t = self.ts.with_alias(a, t, name, targs[0..])
-                }
-            }
-            if (t == r.placeholder) {
-                t = self.ts.any_type
-            }
-            a.push(&from, r.placeholder)
-            a.push(&to, t)
-            a.push(&roots, t)
         }
         while (@len(self.alias_refs) > 0) {
             _ = a.pop(&self.alias_refs)
@@ -703,6 +649,107 @@ const Checker = struct {
             bi = bi + 1
         }
         return types.replaced_type(from[0..], to[0..], resolved)
+    }
+
+    // The replacement of one placeholder reference r of the alias with type
+    // parameters tps: target for its own type parameters, else the alias
+    // instantiated (any for non-uniform recursion, the error type for a
+    // wrong argument count).
+    fn resolve_alias_ref(inout self: Checker, a: Allocator, f: ast.AstStore, r: AliasRef, tps: []types.TypeId, resolved: types.TypeId, target: types.TypeId, name: str, inout from: Buf(types.TypeId), inout to: Buf(types.TypeId), inout roots: Buf(types.TypeId)) void {
+        var targs: Buf(types.TypeId) = .empty
+        defer a.free(targs)
+        var k: i64 = 0
+        while (k < r.targs_len) {
+            a.push(&targs, self.tp_pool[r.targs_start + k])
+            k = k + 1
+        }
+        // The argument count, as instantiate_reference checks it.
+        var min_type_args: i64 = 0
+        k = 0
+        while (k < @len(tps)) {
+            if (self.ts.type_params[self.ts.data_idx(tps[k])].default_type == types.TYPE_ID_NONE) {
+                min_type_args = k + 1
+            }
+            k = k + 1
+        }
+        if (r.ref_node != ast.NODE_ID_NONE and (@len(targs) < min_type_args or @len(targs) > @len(tps))) {
+            if (min_type_args == @len(tps)) {
+                self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_1_TYPE_ARGUMENT_S, [_]str{ name, int_str_leaked(a, @len(tps)) }[0..])
+            } else {
+                self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_BETWEEN_1_AND_2_TYPE_ARGUMENTS, [_]str{ name, int_str_leaked(a, min_type_args), int_str_leaked(a, @len(tps)) }[0..])
+            }
+            a.push(&from, r.placeholder)
+            a.push(&to, self.ts.error_type)
+            return
+        }
+        // A generic argument is checked as the type parameter itself:
+        // its base constraint is not resolved here (FlatArray's
+        // [-1, 0, ...][Depth]); the others are checked.
+        if (r.nodes_len > 0) {
+            var nodes: Buf(ast.NodeId) = .empty
+            defer a.free(nodes)
+            var checked: Buf(types.TypeId) = .empty
+            defer a.free(checked)
+            k = 0
+            while (k < r.nodes_len) {
+                a.push(&nodes, self.alias_ref_nodes[r.nodes_start + k])
+                k = k + 1
+            }
+            k = 0
+            while (k < @len(targs)) {
+                const generic = self.is_generic_type(a, targs[k])
+                a.push(&checked, if (generic and k < @len(tps)) tps[k] else targs[k])
+                k = k + 1
+            }
+            self.check_type_argument_constraints(a, f, tps, checked[0..], nodes[0..])
+        }
+        // Missing type arguments take their defaults (a bare L is
+        // L<string> for L<T = string>).
+        var all_defaults = true
+        for (tps) |tp| {
+            if (self.ts.type_params[self.ts.data_idx(tp)].default_type == types.TYPE_ID_NONE) {
+                all_defaults = false
+            }
+        }
+        if (@len(targs) < @len(tps) and (@len(targs) > 0 or all_defaults)) {
+            k = @len(targs)
+            while (k < @len(tps)) {
+                const def_t = self.instantiate_type(a, self.ts.type_params[self.ts.data_idx(tps[k])].default_type, tps[0..k], targs[0..])
+                a.push(&targs, def_t)
+                k = k + 1
+            }
+        }
+        var same = @len(targs) == 0 or @len(targs) == @len(tps)
+        k = 0
+        while (k < @len(targs) and same) {
+            if (targs[k] != tps[k]) {
+                same = false
+            }
+            k = k + 1
+        }
+        var t = target
+        var nonuniform = false
+        for (targs[0..]) |ta| {
+            if (!same and self.could_contain_type_parameters(ta, tps, 0)) {
+                nonuniform = true
+            }
+        }
+        if (nonuniform) {
+            // Pair<T[]> inside Pair<T> is no finite cycle: Go resolves
+            // it lazily, here it stays any.
+            t = self.ts.any_type
+        } else if (!same) {
+            t = self.instantiate_type(a, resolved, tps, targs[0..])
+            if (t != resolved and self.is_aliasable_type(resolved) and self.is_aliasable_type(t)) {
+                t = self.ts.with_alias(a, t, name, targs[0..])
+            }
+        }
+        if (t == r.placeholder) {
+            t = self.ts.any_type
+        }
+        a.push(&from, r.placeholder)
+        a.push(&to, t)
+        a.push(&roots, t)
     }
 
     fn resolve_type_decl(inout self: Checker, a: Allocator, f: ast.AstStore, s: ast.NodeId, decl_depth: i64) types.TypeId {
@@ -1058,16 +1105,20 @@ const Checker = struct {
         }
     }
 
-    // The instantiation in progress whose object type t is, or -1: its
-    // members are not made yet.
+    // The instantiation in progress whose object or tuple type t is, or -1:
+    // its members or elements are not made yet.
     fn in_progress_instantiation(self: Checker, t: types.TypeId) i64 {
-        if (t == types.TYPE_ID_NONE or self.ts.kind(t) != types.TYPE_KIND_OBJECT) {
+        if (t == types.TYPE_ID_NONE) {
+            return -1
+        }
+        const k = self.ts.kind(t)
+        if (k != types.TYPE_KIND_OBJECT and k != types.TYPE_KIND_TUPLE) {
             return -1
         }
         var i: i64 = 0
         while (i < @len(self.instantiations)) {
             const r = self.instantiations[i].result
-            if (self.ts.kind(r) == types.TYPE_KIND_OBJECT and self.ts.data_idx(r) == self.ts.data_idx(t)) {
+            if (self.ts.kind(r) == k and self.ts.data_idx(r) == self.ts.data_idx(t)) {
                 return i
             }
             i = i + 1
@@ -5556,7 +5607,15 @@ const Checker = struct {
             const param_t = rel.get_param_type_at(self.ts, params[0..], i)
             if (param_t != types.TYPE_ID_NONE) {
                 const check_node = self.get_effective_check_node(f, args[i])
+                // An argument's failure is told apart from a type argument's
+                // (and from a nested call's trials).
+                const saved_fail = self.arg_failure_node
+                const saved_first = self.first_suppressed_node
+                self.first_suppressed_node = ast.NODE_ID_NONE
                 self.check_related_and_elaborate(a, f, arg_t, param_t, check_node, check_node, true)
+                const got = self.first_suppressed_node
+                self.first_suppressed_node = if (saved_first != ast.NODE_ID_NONE) saved_first else got
+                self.arg_failure_node = if (saved_fail != ast.NODE_ID_NONE) saved_fail else got
             }
             i = i + 1
         }
@@ -5602,13 +5661,15 @@ const Checker = struct {
             self.suppress_diags = self.suppress_diags + 1
             const before = self.suppressed_count
             self.first_suppressed_node = ast.NODE_ID_NONE
+            self.arg_failure_node = ast.NODE_ID_NONE
             const ret = self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
+            const arg_failure = self.arg_failure_node
             self.suppress_diags = self.suppress_diags - 1
             if (self.suppressed_count == before) {
                 return self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
             }
-            if (self.arity_fits(sigs[i], @len(args)) and self.type_argument_arity_fits(sigs[i], @len(type_arg_nodes)) and self.first_suppressed_node != ast.NODE_ID_NONE) {
-                failed_node = self.first_suppressed_node
+            if (self.arity_fits(sigs[i], @len(args)) and self.type_argument_arity_fits(sigs[i], @len(type_arg_nodes)) and arg_failure != ast.NODE_ID_NONE) {
+                failed_node = arg_failure
                 failed_return = ret
                 failed_sig = sigs[i]
                 failed_count = failed_count + 1
@@ -5711,6 +5772,24 @@ const Checker = struct {
         }
         return self.ts.any_type
     }
+}
+
+fn contains_type_id(ids: []types.TypeId, id: types.TypeId) bool {
+    for (ids) |t| {
+        if (t == id) {
+            return true
+        }
+    }
+    return false
+}
+
+fn alias_ref_listed(refs: []AliasRef, placeholder: types.TypeId) bool {
+    for (refs) |r| {
+        if (r.placeholder == placeholder) {
+            return true
+        }
+    }
+    return false
 }
 
 // Whether a parameter is written with a literal type (SignatureFlagsHasLiteralTypes).
@@ -5912,6 +5991,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .current_function_async = false,
         .constraint_depth = 0,
         .first_suppressed_node = ast.NODE_ID_NONE,
+        .arg_failure_node = ast.NODE_ID_NONE,
         .global_array_type = types.TYPE_ID_NONE,
         .global_readonly_array_type = types.TYPE_ID_NONE,
         .global_string_type = types.TYPE_ID_NONE,

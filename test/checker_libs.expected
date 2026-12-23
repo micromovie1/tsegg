@@ -65,3 +65,10 @@ file /review42c/a.ts
   semantic TS2314 /review42c/a.ts(17,34): Generic type 'T' requires 1 type argument(s).
   semantic TS2314 /review42c/a.ts(59,69): Generic type 'T2' requires 2 type argument(s).
   semantic TS2314 /review42c/a.ts(135,137): Generic type 'T4' requires 1 type argument(s).
+=== /review42d/tsconfig.json
+file /review42d/a.ts
+  semantic TS2322 /review42d/a.ts(136,141): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /review42d/a.ts(248,253): Type 'number' is not assignable to type 'string'.
+  semantic TS2769 /review42d/a.ts(461,462): No overload matches this call.
+  semantic TS2344 /review42d/a.ts(574,580): Type 'number' does not satisfy the constraint 'boolean'.
+  semantic TS2344 /review42d/a.ts(637,643): Type 'number' does not satisfy the constraint 'string'.
