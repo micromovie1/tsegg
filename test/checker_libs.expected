@@ -78,3 +78,8 @@ file /review42e/a.ts
   semantic TS2769 /review42e/a.ts(205,206): No overload matches this call.
   semantic TS2345 /review42e/a.ts(267,268): Argument of type 'number' is not assignable to parameter of type 'string'.
   semantic TS2554 /review42e/a.ts(281,296): Expected 1 arguments, but got 2.
+=== /review42f/tsconfig.json
+file /review42f/a.ts
+  semantic TS2322 /review42f/a.ts(199,204): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /review42f/a.ts(364,367): Type 'string' is not assignable to type 'RU<number>'.
+  semantic TS2344 /review42f/a.ts(477,483): Type 'number' does not satisfy the constraint 'boolean'.

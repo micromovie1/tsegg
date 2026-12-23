@@ -610,6 +610,10 @@ const Checker = struct {
         // next of R<string> inside R<T>), until there are no new ones.
         var refs: Buf(AliasRef) = .empty
         defer a.free(refs)
+        // Their type argument constraints are checked once the placeholders
+        // in the arguments are replaced.
+        self.defer_constraint_checks = self.defer_constraint_checks + 1
+        const pending_start = @len(self.pending_constraint_checks)
         var done: i64 = 0
         while (true) {
             var ri: i64 = 0
@@ -642,12 +646,40 @@ const Checker = struct {
         for (rest) |r| {
             a.push(&self.alias_refs, r)
         }
+        // The types of the other bindings may hold the placeholders too
+        // (B<T>'s inside A, of which A has only B<string>).
+        for (self.type_bindings[0..]) |tb| {
+            if (tb.type_id != types.TYPE_ID_NONE) {
+                a.push(&roots, tb.type_id)
+            }
+        }
+        // And the arguments whose constraints are still to be checked.
+        var ri2 = pending_start
+        while (ri2 < @len(self.pending_constraint_checks)) {
+            for (self.pending_constraint_checks[ri2].targs[0..]) |t| {
+                a.push(&roots, t)
+            }
+            ri2 = ri2 + 1
+        }
         self.ts.replace_placeholders(a, roots[0..], from[0..], to[0..])
         // Aliases resolved to a placeholder (type B = A inside A).
         var bi: i64 = 0
         while (bi < @len(self.type_bindings)) {
             self.type_bindings[bi].type_id = types.replaced_type(from[0..], to[0..], self.type_bindings[bi].type_id)
             bi = bi + 1
+        }
+        var pi = pending_start
+        while (pi < @len(self.pending_constraint_checks)) {
+            var ti: i64 = 0
+            while (ti < @len(self.pending_constraint_checks[pi].targs)) {
+                self.pending_constraint_checks[pi].targs[ti] = types.replaced_type(from[0..], to[0..], self.pending_constraint_checks[pi].targs[ti])
+                ti = ti + 1
+            }
+            pi = pi + 1
+        }
+        self.defer_constraint_checks = self.defer_constraint_checks - 1
+        if (self.defer_constraint_checks == 0) {
+            self.run_pending_constraint_checks(a, f)
         }
         return types.replaced_type(from[0..], to[0..], resolved)
     }
@@ -1106,14 +1138,14 @@ const Checker = struct {
         }
     }
 
-    // The instantiation in progress whose object or tuple type t is, or -1:
-    // its members or elements are not made yet.
+    // The instantiation in progress whose object, tuple or array type t is,
+    // or -1: its members or elements are not made yet.
     fn in_progress_instantiation(self: Checker, t: types.TypeId) i64 {
         if (t == types.TYPE_ID_NONE) {
             return -1
         }
         const k = self.ts.kind(t)
-        if (k != types.TYPE_KIND_OBJECT and k != types.TYPE_KIND_TUPLE) {
+        if (k != types.TYPE_KIND_OBJECT and k != types.TYPE_KIND_TUPLE and k != types.TYPE_KIND_ARRAY) {
             return -1
         }
         var i: i64 = 0
@@ -1172,9 +1204,18 @@ const Checker = struct {
             }
             types.TYPE_KIND_ARRAY => {
                 const arr = self.ts.arrays[self.ts.data_idx(id)]
+                // As for objects: an array reached again while it is being
+                // instantiated is that instantiation (R<T>[] inside R<T>).
+                const memo = self.find_instantiation(id, tps, targs)
+                if (memo != types.TYPE_ID_NONE) {
+                    return memo
+                }
+                const shell = self.ts.new_array_type(a, types.TYPE_ID_NONE, arr.is_readonly)
+                const start = self.push_instantiation(a, id, tps, targs, shell)
                 const new_el = self.instantiate_type(a, arr.element_type, tps, targs)
-                if (new_el == arr.element_type) { return id }
-                return self.ts.new_array_type(a, new_el, arr.is_readonly)
+                self.pop_instantiation(a, start)
+                self.ts.arrays[self.ts.data_idx(shell)].element_type = new_el
+                return shell
             }
             types.TYPE_KIND_TUPLE => {
                 const tup = self.ts.tuples[self.ts.data_idx(id)]
@@ -5527,6 +5568,7 @@ const Checker = struct {
             a.push(&sig_tps, tp)
         }
         var return_type = sig.return_type
+        var type_args_rejected = false
         const arg_count = @len(args)
         var arg_types: Buf(types.TypeId) = .empty
         defer a.free(arg_types)
@@ -5566,7 +5608,10 @@ const Checker = struct {
                 for (type_arg_nodes) |tn| {
                     a.push(&targs, self.get_type_from_type_node(a, f, tn))
                 }
+                const constraint_diags = @len(self.diag_ids)
+                const constraint_suppressed = self.suppressed_count
                 self.check_type_argument_constraints(a, f, sig_tps[0..], targs[0..], type_arg_nodes)
+                type_args_rejected = @len(self.diag_ids) != constraint_diags or self.suppressed_count != constraint_suppressed
                 i = @len(targs)
                 while (i < @len(sig_tps)) {
                     const default_t = self.instantiate_type(a, self.ts.type_params[self.ts.data_idx(sig_tps[i])].default_type, sig_tps[0..i], targs[0..])
@@ -5637,6 +5682,11 @@ const Checker = struct {
             return return_type
         }
 
+        // A candidate whose type arguments break their constraints is not
+        // checked further (chooseOverload): its error is the constraint's.
+        if (type_args_rejected) {
+            return return_type
+        }
         i = 0
         while (i < arg_count) {
             const arg_t = arg_types[i]
