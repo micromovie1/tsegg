@@ -14,17 +14,18 @@ is checked against what the Go code does.
 | Scanner, parser (with JSDoc), binder | ported |
 | tsconfig.json and command line parsing | ported |
 | Program: file loading, module resolution, lib files | ported |
-| Checker | in progress: a simplified checker with control-flow narrowing, generic inference, type operators, cross-file checking, recursive type aliases, errors elaborated into literals, and the lib files (merged declarations, apparent types, overloads) |
+| Checker | in progress: a simplified checker with control-flow narrowing, generic inference, type operators, cross-file checking, recursive type aliases and interfaces, errors elaborated into literals, and the lib files (merged declarations, apparent types, overloads) |
 | JavaScript emit | ESNext output: type erasure, enums and namespaces, parameter properties, const enum inlining |
 | `tsc` command line | ported, without `--build`, `--watch` and `--init` |
 
 Not there yet: declaration files, source maps, the CommonJS module
 transform and downleveling to targets before ESNext, import elision,
-incremental builds. In the checker, an interface that refers to itself in
-its own members (`next: Node<T>`, `Promise`'s `then`) is `any` there, as Go
-resolves interface members lazily; a type alias that refers to itself with
-other type arguments built from its own (`Pair<T[]>` inside `Pair<T>`) is
-expanded 8 levels deep, then `any`.
+incremental builds. In the checker, a type alias or interface that refers
+to itself with other type arguments built from its own (`Pair<T[]>` inside
+`Pair<T>`) is expanded 8 levels deep, then `any`, where Go resolves it
+lazily to any depth; types are instantiated eagerly, so checking does more
+work than Go's; and polymorphic `this` types (`Map`'s `set` returning
+`this`) are not there yet.
 
 ## Using it
 

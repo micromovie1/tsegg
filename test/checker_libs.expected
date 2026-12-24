@@ -107,3 +107,13 @@ file /thisparam2/a.ts
 file /variance/a.ts
   semantic TS2322 /variance/a.ts(399,401): Type 'string' is not assignable to type '"a"'.
   semantic TS2345 /variance/a.ts(418,420): Argument of type 'Both<"a">' is not assignable to parameter of type 'Both<string>'.
+=== /interfaces/tsconfig.json
+file /interfaces/a.ts
+  semantic TS2322 /interfaces/a.ts(94,96): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /interfaces/a.ts(197,199): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /interfaces/a.ts(311,313): Type 'number[]' is not assignable to type 'string'.
+  semantic TS2322 /interfaces/a.ts(379,381): Type 'Promise<string>' is not assignable to type 'null'.
+  semantic TS2322 /interfaces/a.ts(594,596): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /interfaces/a.ts(706,708): Type 'number' is not assignable to type 'string'.
+  semantic TS2314 /interfaces/a.ts(749,752): Generic type 'Bad<T>' requires 1 type argument(s).
+  semantic TS2322 /interfaces/a.ts(820,823): Type 'string' is not assignable to type 'number'.
