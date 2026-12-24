@@ -88,6 +88,12 @@ const Instantiation = struct {
     result: types.TypeId
 }
 
+// How deep, and how many times in all, the references of an alias to
+// itself with arguments built from its own (Pair<T[]> inside Pair<T>) are
+// expanded before they are any.
+const MAX_ALIAS_EXPANSION_DEPTH: i64 = 8
+const MAX_ALIAS_EXPANSIONS: i64 = 64
+
 // A reference to a type alias inside its own declaration, in a position Go
 // resolves lazily (an array element, a member, a conditional type): a
 // placeholder, replaced by the alias's type (instantiated with the
@@ -100,6 +106,7 @@ const AliasRef = struct {
     nodes_start: i64 // the type argument nodes: alias_ref_nodes[start..start+len]
     nodes_len: i64
     ref_node: ast.NodeId // the type reference, NONE for an instantiated copy
+    depth: i64 // the non-uniform expansions it was made in (Pair<T[][]> is 2 inside Pair<T>)
 }
 
 // A module specifier of a file and the file it resolves to (NODE_ID_NONE if unresolved).
@@ -241,6 +248,8 @@ const Checker = struct {
     instantiation_depth: i64
     alias_refs: Buf(AliasRef)
     alias_ref_nodes: Buf(ast.NodeId)
+    alias_expansion_depth: i64 // the depth of the placeholders being made (AliasRef.depth)
+    alias_expansion_budget: i64 // the non-uniform expansions left in resolve_alias_refs
     // The object instantiations being made, by source and mapper.
     instantiations: Buf(Instantiation)
     instantiation_pool: Buf(types.TypeId)
@@ -507,7 +516,7 @@ const Checker = struct {
         for (nodes) |nd| {
             a.push(&self.alias_ref_nodes, nd)
         }
-        a.push(&self.alias_refs, AliasRef{ .binding = binding, .placeholder = p, .targs_start = start, .targs_len = @len(targs), .nodes_start = nodes_start, .nodes_len = @len(nodes), .ref_node = ref_node })
+        a.push(&self.alias_refs, AliasRef{ .binding = binding, .placeholder = p, .targs_start = start, .targs_len = @len(targs), .nodes_start = nodes_start, .nodes_len = @len(nodes), .ref_node = ref_node, .depth = self.alias_expansion_depth })
         return p
     }
 
@@ -614,6 +623,8 @@ const Checker = struct {
         // in the arguments are replaced.
         self.defer_constraint_checks = self.defer_constraint_checks + 1
         const pending_start = @len(self.pending_constraint_checks)
+        const saved_budget = self.alias_expansion_budget
+        self.alias_expansion_budget = MAX_ALIAS_EXPANSIONS
         var done: i64 = 0
         while (true) {
             var ri: i64 = 0
@@ -633,6 +644,7 @@ const Checker = struct {
                 self.resolve_alias_ref(a, f, r, tps[0..], resolved, target, name, &from, &to, &roots)
             }
         }
+        self.alias_expansion_budget = saved_budget
         var rest: Buf(AliasRef) = .empty
         defer a.free(rest)
         for (self.alias_refs[0..]) |r| {
@@ -715,26 +727,15 @@ const Checker = struct {
             a.push(&to, self.ts.error_type)
             return
         }
-        // A generic argument is checked as the type parameter itself:
-        // its base constraint is not resolved here (FlatArray's
-        // [-1, 0, ...][Depth]); the others are checked.
         if (r.nodes_len > 0) {
             var nodes: Buf(ast.NodeId) = .empty
             defer a.free(nodes)
-            var checked: Buf(types.TypeId) = .empty
-            defer a.free(checked)
             k = 0
             while (k < r.nodes_len) {
                 a.push(&nodes, self.alias_ref_nodes[r.nodes_start + k])
                 k = k + 1
             }
-            k = 0
-            while (k < @len(targs)) {
-                const generic = self.is_generic_type(a, targs[k])
-                a.push(&checked, if (generic and k < @len(tps)) tps[k] else targs[k])
-                k = k + 1
-            }
-            self.check_type_argument_constraints(a, f, tps, checked[0..], nodes[0..])
+            self.check_type_argument_constraints(a, f, tps, targs[0..], nodes[0..])
         }
         // Missing type arguments take their defaults (a bare L is
         // L<string> for L<T = string>).
@@ -767,12 +768,20 @@ const Checker = struct {
                 nonuniform = true
             }
         }
-        if (nonuniform) {
-            // Pair<T[]> inside Pair<T> is no finite cycle: Go resolves
-            // it lazily, here it stays any.
+        if (!same and (r.depth >= MAX_ALIAS_EXPANSION_DEPTH or (nonuniform and self.alias_expansion_budget <= 0))) {
+            // Pair<T[]> inside Pair<T> is no finite cycle: Go resolves it
+            // lazily, here it is expanded so deep, then any.
             t = self.ts.any_type
         } else if (!same) {
+            // The copies of references this instantiation makes are one
+            // expansion deeper.
+            if (nonuniform) {
+                self.alias_expansion_budget = self.alias_expansion_budget - 1
+            }
+            const saved_depth = self.alias_expansion_depth
+            self.alias_expansion_depth = r.depth + 1
             t = self.instantiate_type(a, resolved, tps, targs[0..])
+            self.alias_expansion_depth = saved_depth
             if (t != resolved and self.is_aliasable_type(resolved) and self.is_aliasable_type(t)) {
                 t = self.ts.with_alias(a, t, name, targs[0..])
             }
@@ -1008,7 +1017,9 @@ const Checker = struct {
             i = i + 1
         }
         const ret = self.instantiate_type(a, sig.return_type, tps, targs)
-        return self.ts.new_signature(a, sig.kind, own_tps[0..], params[0..], ret)
+        const inst = self.ts.new_signature(a, sig.kind, own_tps[0..], params[0..], ret)
+        self.ts.signatures[@as(i64, @as(u32, inst))].this_type = self.instantiate_type(a, sig.this_type, tps, targs)
+        return inst
     }
 
     // Whether instantiating id with a mapper from tps can change it.
@@ -1672,15 +1683,46 @@ const Checker = struct {
         return self.instantiate_conditional_parts(a, d, infer_tps[0..], tps, targs)
     }
 
-    fn instantiate_conditional_parts(inout self: Checker, a: Allocator, d: types.ConditionalTypeData, infer_tps: []types.TypeId, tps: []types.TypeId, targs: []types.TypeId) types.TypeId {
+    fn instantiate_conditional_parts(inout self: Checker, a: Allocator, d_in: types.ConditionalTypeData, infer_in: []types.TypeId, tps: []types.TypeId, targs: []types.TypeId) types.TypeId {
+        // An argument holding the conditional's own infer type parameters
+        // (Arr as InnerArr in FlatArray<InnerArr, ...>) gets fresh ones for
+        // them first, so that mapping one does not map the other.
+        var d = d_in
+        var infer_tps: Buf(types.TypeId) = .empty
+        defer a.free(infer_tps)
+        for (infer_in) |tp| {
+            a.push(&infer_tps, tp)
+        }
+        var clash = false
+        for (targs) |t| {
+            if (@len(infer_in) > 0 and self.could_contain_type_parameters(t, infer_in, 0)) {
+                clash = true
+            }
+        }
+        if (clash) {
+            var fresh: Buf(types.TypeId) = .empty
+            defer a.free(fresh)
+            for (infer_in) |tp| {
+                const tpd = self.ts.type_params[self.ts.data_idx(tp)]
+                a.push(&fresh, self.ts.new_type_parameter(a, tpd.name, tpd.constraint, tpd.default_type))
+            }
+            d.extends_type = self.instantiate_type(a, d.extends_type, infer_in, fresh[0..])
+            d.true_type = self.instantiate_type(a, d.true_type, infer_in, fresh[0..])
+            d.false_type = self.instantiate_type(a, d.false_type, infer_in, fresh[0..])
+            var k: i64 = 0
+            while (k < @len(fresh)) {
+                infer_tps[k] = fresh[k]
+                k = k + 1
+            }
+        }
         const check_t = self.instantiate_type(a, d.check_type, tps, targs)
         const ext_t = self.instantiate_type(a, d.extends_type, tps, targs)
         const true_t = self.instantiate_type(a, d.true_type, tps, targs)
         const false_t = self.instantiate_type(a, d.false_type, tps, targs)
         if (self.is_generic_type(a, check_t) or self.is_generic_type(a, ext_t)) {
-            return self.ts.new_conditional_type(a, check_t, ext_t, true_t, false_t, infer_tps, d.is_distributive and self.ts.kind(check_t) == types.TYPE_KIND_TYPE_PARAMETER)
+            return self.ts.new_conditional_type(a, check_t, ext_t, true_t, false_t, infer_tps[0..], d.is_distributive and self.ts.kind(check_t) == types.TYPE_KIND_TYPE_PARAMETER)
         }
-        return self.get_conditional_type(a, check_t, ext_t, true_t, false_t, infer_tps, false)
+        return self.get_conditional_type(a, check_t, ext_t, true_t, false_t, infer_tps[0..], false)
     }
 
     // { [P in K]: X } (Go: resolveMappedTypeMembers): deferred while K is generic.
@@ -3400,18 +3442,19 @@ const Checker = struct {
         var i: i64 = 0
         var params: Buf(types.SignatureParam) = .empty
         defer a.free(params)
+        var this_t = types.TYPE_ID_NONE
         const p_nodes = f.node_list_nodes(param_list)
         i = 0
         while (i < @len(p_nodes)) {
             if (!te.is_this_parameter(f, p_nodes[i])) {
                 a.push(&params, self.resolve_param(a, f, p_nodes[i], false, false))
             } else {
-                // The this parameter is not one of the signature's (no this
-                // types yet), but its type is resolved: an `infer` in it is
-                // declared for the conditional type's true branch.
-                const this_type = f.parameter_declaration(p_nodes[i]).type_
-                if (this_type != ast.NODE_ID_NONE) {
-                    _ = self.get_type_from_type_node(a, f, this_type)
+                // The this parameter is not one of the signature's
+                // parameters: its type is the signature's this type
+                // (getThisTypeOfSignature).
+                const this_node = f.parameter_declaration(p_nodes[i]).type_
+                if (this_node != ast.NODE_ID_NONE) {
+                    this_t = self.get_type_from_type_node(a, f, this_node)
                 }
             }
             i = i + 1
@@ -3421,7 +3464,9 @@ const Checker = struct {
             ret_t = inferred_ret
         }
         self.pop_scope(a)
-        return self.ts.new_signature(a, kind, tps[0..], params[0..], ret_t)
+        const sig = self.ts.new_signature(a, kind, tps[0..], params[0..], ret_t)
+        self.ts.signatures[@as(i64, @as(u32, sig))].this_type = this_t
+        return sig
     }
 
     fn get_function_like_type(inout self: Checker, a: Allocator, f: ast.AstStore, tp_list: ast.NodeListId, param_list: ast.NodeListId, ret_node: ast.NodeId, kind: tf.SignatureKind) types.TypeId {
@@ -3850,7 +3895,7 @@ const Checker = struct {
             const constraint = self.ts.type_params[self.ts.data_idx(tps[i])].constraint
             if (constraint != types.TYPE_ID_NONE) {
                 const inst_constraint = self.instantiate_type(a, constraint, tps, targs)
-                if (!self.relater.is_type_assignable_to(a, self.ts, targs[i], inst_constraint)) {
+                if (!self.relater.is_type_assignable_to(a, self.ts, targs[i], inst_constraint) and self.breaks_constraint_by_base(a, targs[i], inst_constraint)) {
                     const t_str = self.type_str_leaked(a, targs[i])
                     const c_str = self.type_str_leaked(a, inst_constraint)
                     self.error_at_node(a, f, if (i < @len(targ_nodes)) targ_nodes[i] else ast.NODE_ID_NONE, dg.TYPE_0_DOES_NOT_SATISFY_THE_CONSTRAINT_1, [_]str{ t_str, c_str }[0..])
@@ -3858,6 +3903,20 @@ const Checker = struct {
             }
             i = i + 1
         }
+    }
+
+    // Whether a type argument that is not assignable to its constraint breaks
+    // it: a generic one by its base constraint (["a", "b"][D] is "a" | "b"),
+    // and not when that is not known here.
+    fn breaks_constraint_by_base(inout self: Checker, a: Allocator, targ: types.TypeId, constraint: types.TypeId) bool {
+        if (!self.is_generic_type(a, targ)) {
+            return true
+        }
+        const base = self.get_base_constraint_of_type(a, targ)
+        if (base == types.TYPE_ID_NONE or base == targ or self.is_generic_type(a, base)) {
+            return false
+        }
+        return !self.relater.is_type_assignable_to(a, self.ts, base, constraint)
     }
 
     fn check_statement(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId) void {
@@ -5546,16 +5605,19 @@ const Checker = struct {
     }
 
     fn check_signature_call(inout self: Checker, a: Allocator, f: ast.AstStore, call_node: ast.NodeId, sig_id: types.SignatureId, args: []ast.NodeId, type_arg_nodes: []ast.NodeId) types.TypeId {
+        const this_arg = types.TYPE_ID_NONE
         var arg_types: Buf(types.TypeId) = .empty
         defer a.free(arg_types)
         for (args) |arg| {
             a.push(&arg_types, self.check_expression(a, f, arg))
         }
-        return self.check_signature_call_with(a, f, call_node, sig_id, args, type_arg_nodes, arg_types[0..])
+        return self.check_signature_call_with(a, f, call_node, sig_id, args, type_arg_nodes, arg_types[0..], this_arg)
     }
 
     // A call of sig with the arguments' types already checked.
-    fn check_signature_call_with(inout self: Checker, a: Allocator, f: ast.AstStore, call_node: ast.NodeId, sig_id: types.SignatureId, args: []ast.NodeId, type_arg_nodes: []ast.NodeId, checked_arg_types: []types.TypeId) types.TypeId {
+    // this_arg is the type of the receiver of a method call (o in o.m()), or
+    // TYPE_ID_NONE.
+    fn check_signature_call_with(inout self: Checker, a: Allocator, f: ast.AstStore, call_node: ast.NodeId, sig_id: types.SignatureId, args: []ast.NodeId, type_arg_nodes: []ast.NodeId, checked_arg_types: []types.TypeId, this_arg: types.TypeId) types.TypeId {
         const sig = self.ts.signature(sig_id)
         var params: Buf(types.SignatureParam) = .empty
         defer a.free(params)
@@ -5568,6 +5630,7 @@ const Checker = struct {
             a.push(&sig_tps, tp)
         }
         var return_type = sig.return_type
+        var this_type = sig.this_type
         var type_args_rejected = false
         const arg_count = @len(args)
         var arg_types: Buf(types.TypeId) = .empty
@@ -5621,6 +5684,10 @@ const Checker = struct {
             } else {
                 var ctx = inference.new_inference_context(a, sig_tps[0..])
                 defer ctx.free(a)
+                // The receiver is inferred to the this type first (inferTypeArguments).
+                if (sig.this_type != types.TYPE_ID_NONE and this_arg != types.TYPE_ID_NONE) {
+                    inference.infer_types(&self, a, &ctx, this_arg, sig.this_type)
+                }
                 i = 0
                 while (i < arg_count) {
                     const param_t = rel.get_param_type_at(self.ts, params[0..], i)
@@ -5640,6 +5707,7 @@ const Checker = struct {
                 i = i + 1
             }
             return_type = self.instantiate_type(a, sig.return_type, sig_tps[0..], targs[0..])
+            this_type = self.instantiate_type(a, sig.this_type, sig_tps[0..], targs[0..])
         }
 
         const has_rest = @len(params) > 0 and params[@len(params) - 1].is_rest
@@ -5687,6 +5755,21 @@ const Checker = struct {
         if (type_args_rejected) {
             return return_type
         }
+        // The receiver against the this type (TS2684 at the receiver);
+        // its failure is the candidate's argument failure.
+        if (this_type != types.TYPE_ID_NONE and this_arg != types.TYPE_ID_NONE and !self.relater.is_type_assignable_to(a, self.ts, this_arg, this_type)) {
+            const callee = f.call_expression(call_node).expression
+            const receiver = if (f.kind(callee) == kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION) f.property_access_expression(callee).expression else call_node
+            const saved_first = self.first_suppressed_node
+            self.first_suppressed_node = ast.NODE_ID_NONE
+            self.error_at_node(a, f, receiver, dg.THE_THIS_CONTEXT_OF_TYPE_0_IS_NOT_ASSIGNABLE_TO_METHOD_S_THIS_OF_TYPE_1, [_]str{ self.type_str_leaked(a, this_arg), self.type_str_leaked(a, this_type) }[0..])
+            const got = self.first_suppressed_node
+            self.first_suppressed_node = if (saved_first != ast.NODE_ID_NONE) saved_first else got
+            if (self.arg_failure_node == ast.NODE_ID_NONE) {
+                self.arg_failure_node = if (got != ast.NODE_ID_NONE) got else receiver
+            }
+            return return_type
+        }
         i = 0
         while (i < arg_count) {
             const arg_t = arg_types[i]
@@ -5730,7 +5813,7 @@ const Checker = struct {
 
     // chooseOverload, simplified: the first signature the call is applicable
     // to (checked with its diagnostics held back), else the last one.
-    fn resolve_call(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId, sigs: []types.SignatureId, args: []ast.NodeId, type_arg_nodes: []ast.NodeId) types.TypeId {
+    fn resolve_call(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId, sigs: []types.SignatureId, args: []ast.NodeId, type_arg_nodes: []ast.NodeId, this_arg: types.TypeId) types.TypeId {
         // The arguments are checked once, for every candidate.
         var arg_types: Buf(types.TypeId) = .empty
         defer a.free(arg_types)
@@ -5738,7 +5821,7 @@ const Checker = struct {
             a.push(&arg_types, self.check_expression(a, f, arg))
         }
         if (@len(sigs) == 1) {
-            return self.check_signature_call_with(a, f, n, sigs[0], args, type_arg_nodes, arg_types[0..])
+            return self.check_signature_call_with(a, f, n, sigs[0], args, type_arg_nodes, arg_types[0..], this_arg)
         }
         // No overload applies (Go: reportCallResolutionErrors). Of the
         // candidates whose argument and type argument counts fit, one that
@@ -5754,11 +5837,11 @@ const Checker = struct {
             const before = self.suppressed_count
             self.first_suppressed_node = ast.NODE_ID_NONE
             self.arg_failure_node = ast.NODE_ID_NONE
-            const ret = self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
+            const ret = self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..], this_arg)
             const arg_failure = self.arg_failure_node
             self.suppress_diags = self.suppress_diags - 1
             if (self.suppressed_count == before) {
-                return self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..])
+                return self.check_signature_call_with(a, f, n, sigs[i], args, type_arg_nodes, arg_types[0..], this_arg)
             }
             if (self.arity_fits(sigs[i], @len(args)) and self.type_argument_arity_fits(sigs[i], @len(type_arg_nodes)) and arg_failure != ast.NODE_ID_NONE) {
                 failed_return = ret
@@ -5768,17 +5851,17 @@ const Checker = struct {
             i = i + 1
         }
         if (failed_count == 1) {
-            return self.check_signature_call_with(a, f, n, failed_sig, args, type_arg_nodes, arg_types[0..])
+            return self.check_signature_call_with(a, f, n, failed_sig, args, type_arg_nodes, arg_types[0..], this_arg)
         }
         if (failed_count > 1) {
             // The last such candidate's errors, each as TS2769.
             const saved_wrap = self.wrap_no_overload
             self.wrap_no_overload = true
-            _ = self.check_signature_call_with(a, f, n, failed_sig, args, type_arg_nodes, arg_types[0..])
+            _ = self.check_signature_call_with(a, f, n, failed_sig, args, type_arg_nodes, arg_types[0..], this_arg)
             self.wrap_no_overload = saved_wrap
             return failed_return
         }
-        return self.check_signature_call_with(a, f, n, sigs[@len(sigs) - 1], args, type_arg_nodes, arg_types[0..])
+        return self.check_signature_call_with(a, f, n, sigs[@len(sigs) - 1], args, type_arg_nodes, arg_types[0..], this_arg)
     }
 
     // Whether a signature takes this many type arguments (none are inferred).
@@ -5833,7 +5916,16 @@ const Checker = struct {
                 a.push(&cs, sig)
             }
             if (@len(cs) > 0) {
-                return self.resolve_call(a, f, n, cs[0..], args, f.node_list_nodes(ce.type_arguments))
+                // The receiver of a method call (getThisArgumentOfCall),
+                // void for another call.
+                var this_arg = self.ts.void_type
+                if (f.kind(ce.expression) == kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION) {
+                    this_arg = types.TYPE_ID_NONE
+                    if (self.node_types.get(f.property_access_expression(ce.expression).expression)) |rt| {
+                        this_arg = rt
+                    }
+                }
+                return self.resolve_call(a, f, n, cs[0..], args, f.node_list_nodes(ce.type_arguments), this_arg)
             }
         }
         var i: i64 = 0
@@ -5857,7 +5949,7 @@ const Checker = struct {
                 a.push(&ks, sig)
             }
             if (@len(ks) > 0) {
-                return self.resolve_call(a, f, n, ks[0..], args, f.node_list_nodes(ne.type_arguments))
+                return self.resolve_call(a, f, n, ks[0..], args, f.node_list_nodes(ne.type_arguments), types.TYPE_ID_NONE)
             }
         }
         var i: i64 = 0
@@ -6112,6 +6204,8 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .instantiation_depth = 0,
         .alias_refs = .empty,
         .alias_ref_nodes = .empty,
+        .alias_expansion_depth = 0,
+        .alias_expansion_budget = 0,
         .instantiations = .empty,
         .instantiation_pool = .empty,
         .module_links = .empty,

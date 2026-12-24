@@ -20,9 +20,11 @@ is checked against what the Go code does.
 
 Not there yet: declaration files, source maps, the CommonJS module
 transform and downleveling to targets before ESNext, import elision,
-incremental builds. In the checker, a generic type alias that refers to
-itself with other type arguments built from its own (`Pair<T[]>` inside
-`Pair<T>`) is `any` at that point, as Go resolves it lazily.
+incremental builds. In the checker, an interface that refers to itself in
+its own members (`next: Node<T>`, `Promise`'s `then`) is `any` there, as Go
+resolves interface members lazily; a type alias that refers to itself with
+other type arguments built from its own (`Pair<T[]>` inside `Pair<T>`) is
+expanded 8 levels deep, then `any`.
 
 ## Using it
 

@@ -65,6 +65,7 @@ const SignatureData = struct {
     type_params: Span // into TypeStore.type_id_pool
     params: Span      // into TypeStore.param_pool
     return_type: TypeId
+    this_type: TypeId // the type of the this parameter, or TYPE_ID_NONE
 }
 
 const TypeHeader = struct {
@@ -419,6 +420,7 @@ const TypeStore = struct {
                 p = p + 1
             }
             self.signatures[si].return_type = self.replace_one(a, sig.return_type, from, to, &stack)
+            self.signatures[si].this_type = self.replace_one(a, sig.this_type, from, to, &stack)
             k = k + 1
         }
     }
@@ -696,6 +698,7 @@ const TypeStore = struct {
             .type_params = tp_span,
             .params = p_span,
             .return_type = return_type,
+            .this_type = TYPE_ID_NONE,
         })
         return id
     }
@@ -1173,7 +1176,7 @@ fn new_type_store(a: Allocator) TypeStore {
     // Slot 0 is sentinel TYPE_ID_NONE / SIGNATURE_ID_NONE
     a.push(&ts.headers, TypeHeader{ .flags = tf.TYPE_FLAGS_NONE, .object_flags = tf.OBJECT_FLAGS_NONE, .kind = TYPE_KIND_INTRINSIC, .data_idx = 0, .alias = 0 })
     a.push(&ts.aliases, AliasData{ .name = "", .type_args = empty_span(), .is_origin = false })
-    a.push(&ts.signatures, SignatureData{ .kind = tf.SIGNATURE_KIND_CALL, .type_params = empty_span(), .params = empty_span(), .return_type = TYPE_ID_NONE })
+    a.push(&ts.signatures, SignatureData{ .kind = tf.SIGNATURE_KIND_CALL, .type_params = empty_span(), .params = empty_span(), .return_type = TYPE_ID_NONE, .this_type = TYPE_ID_NONE })
 
     ts.any_type = ts.new_intrinsic(a, tf.TYPE_FLAGS_ANY, "any", false)
     ts.error_type = ts.new_intrinsic(a, tf.TYPE_FLAGS_ANY, "error", true)
