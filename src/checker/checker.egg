@@ -75,6 +75,24 @@ const TypeBinding = struct {
     alias_tps_len: i64
     deferral_at_start: i64 // the checker's deferral_depth when its resolution began
     placeholder: types.TypeId // what a type alias's references to itself are while it is resolved
+    heritage_at_start: i64 // the length of heritage_stack when its resolution began
+}
+
+// An interface whose heritage names one still being made: its own
+// members are in obj; the bases' are merged in, and it is finished, once
+// all bases are.
+const InterfaceWaiter = struct {
+    binding: i64
+    obj: types.TypeId
+    bases_start: i64 // the placeholders its extends clauses resolved to:
+    bases_len: i64 // waiter_bases[start..start+len]
+    sf: ast.NodeId
+}
+
+// A placeholder and what it was replaced by.
+const PlaceholderEntry = struct {
+    placeholder: types.TypeId
+    replacement: types.TypeId
 }
 
 const VARIANCE_COVARIANT: i64 = 1
@@ -257,6 +275,15 @@ const Checker = struct {
     instantiation_depth: i64
     alias_refs: Buf(AliasRef)
     variances: Buf(VarianceEntry) // measured variances of declared types' type parameters
+    interface_waiters: Buf(InterfaceWaiter)
+    late_constraint_checks: Buf(PendingConstraintCheck)
+    heritage_stack: Buf(ast.NodeId) // the interfaces whose extends clauses are being resolved
+    heritage_deferrals: Buf(i64) // the deferral_depth of each
+    derived_placeholders: Buf(types.TypeId) // deferred keyof / T[K] types of placeholders
+    checking_late_constraints: bool
+    waiter_bases: Buf(types.TypeId)
+    last_pending_bases: Buf(types.TypeId) // of the interface build_interface_type just made
+    placeholder_map: Buf(PlaceholderEntry)
     alias_ref_nodes: Buf(ast.NodeId)
     alias_expansion_depth: i64 // the depth of the placeholders being made (AliasRef.depth)
     alias_expansion_budget: i64 // the non-uniform expansions left in resolve_alias_refs
@@ -287,6 +314,14 @@ const Checker = struct {
         a.free(self.tp_pool)
         a.free(self.alias_refs)
         a.free(self.variances)
+        a.free(self.interface_waiters)
+        a.free(self.late_constraint_checks)
+        a.free(self.heritage_stack)
+        a.free(self.heritage_deferrals)
+        a.free(self.derived_placeholders)
+        a.free(self.waiter_bases)
+        a.free(self.last_pending_bases)
+        a.free(self.placeholder_map)
         a.free(self.alias_ref_nodes)
         a.free(self.instantiations)
         a.free(self.instantiation_pool)
@@ -389,6 +424,7 @@ const Checker = struct {
             .alias_tps_len = 0,
             .deferral_at_start = 0,
             .placeholder = types.TYPE_ID_NONE,
+            .heritage_at_start = 0,
         })
     }
 
@@ -404,6 +440,7 @@ const Checker = struct {
             .alias_tps_len = tps_len,
             .deferral_at_start = 0,
             .placeholder = types.TYPE_ID_NONE,
+            .heritage_at_start = 0,
         })
     }
 
@@ -419,6 +456,7 @@ const Checker = struct {
             .alias_tps_len = 0,
             .deferral_at_start = 0,
             .placeholder = types.TYPE_ID_NONE,
+            .heritage_at_start = 0,
         })
     }
 
@@ -460,6 +498,7 @@ const Checker = struct {
                     if (!self.type_bindings[i].resolving) {
                         self.type_bindings[i].resolving = true
                         self.type_bindings[i].deferral_at_start = self.deferral_depth
+                        self.type_bindings[i].heritage_at_start = @len(self.heritage_stack)
                         self.last_alias_tps_start = 0
                         self.last_alias_tps_len = 0
                         // Resolved in the declaration's file, which its errors belong to.
@@ -488,9 +527,38 @@ const Checker = struct {
                                 own = self.ts.any_type
                             }
                             self.sf_id = if (decl_sf != ast.NODE_ID_NONE) decl_sf else saved_sf
-                            const final_t = self.resolve_alias_refs(a, f, i, own)
+                            const final_t = self.resolve_alias_refs(a, f, i, own, false)
                             self.sf_id = saved_sf
                             self.type_bindings[i].type_id = final_t
+                            self.process_interface_waiters(a, f)
+                            return final_t
+                        }
+                        if (f.kind(dnode) == kind_gen.KIND_INTERFACE_DECLARATION) {
+                            if (@len(self.last_pending_bases) > 0) {
+                                // A base is still being made: this waits,
+                                // in progress, until it is.
+                                const bases_start = @len(self.waiter_bases)
+                                for (self.last_pending_bases[0..]) |b| {
+                                    a.push(&self.waiter_bases, b)
+                                }
+                                const bases_len = @len(self.last_pending_bases)
+                                while (@len(self.last_pending_bases) > 0) {
+                                    _ = a.pop(&self.last_pending_bases)
+                                }
+                                a.push(&self.interface_waiters, InterfaceWaiter{ .binding = i, .obj = resolved, .bases_start = bases_start, .bases_len = bases_len, .sf = if (decl_sf != ast.NODE_ID_NONE) decl_sf else saved_sf })
+                                self.type_bindings[i].type_id = types.TYPE_ID_NONE
+                                self.type_bindings[i].decl_node = dnode
+                                self.type_bindings[i].resolving = true
+                                if (self.type_bindings[i].placeholder == types.TYPE_ID_NONE) {
+                                    self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0], ast.NODE_ID_NONE)
+                                }
+                                return self.type_bindings[i].placeholder
+                            }
+                            self.sf_id = if (decl_sf != ast.NODE_ID_NONE) decl_sf else saved_sf
+                            const final_t = self.resolve_alias_refs(a, f, i, resolved, true)
+                            self.sf_id = saved_sf
+                            self.type_bindings[i].type_id = final_t
+                            self.process_interface_waiters(a, f)
                             return final_t
                         }
                         return resolved
@@ -499,12 +567,44 @@ const Checker = struct {
                     // (members, array and tuple elements, function types,
                     // conditional and mapped types) is not circular: it is a
                     // placeholder until the alias is resolved.
+                    // An interface's members and heritage are resolved lazily
+                    // in Go: a reference to it while it is made is a
+                    // placeholder too (Promise<TResult1 | TResult2> in Promise).
+                    if (f.kind(dnode) == kind_gen.KIND_INTERFACE_DECLARATION) {
+                        // Reached from its own extends clauses: a base cycle,
+                        // reported on each interface in it (TS2310), and no
+                        // base.
+                        var hs: i64 = 0
+                        var at: i64 = -1
+                        while (hs < @len(self.heritage_stack)) {
+                            if (self.heritage_stack[hs] == dnode and self.heritage_deferrals[hs] == self.deferral_depth) {
+                                at = hs
+                            }
+                            hs = hs + 1
+                        }
+                        if (at >= 0) {
+                            self.report_base_cycle(a, f, at)
+                            return self.ts.any_type
+                        }
+                        if (self.type_bindings[i].placeholder == types.TYPE_ID_NONE) {
+                            self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0], ast.NODE_ID_NONE)
+                        }
+                        return self.type_bindings[i].placeholder
+                    }
                     if (f.kind(dnode) == kind_gen.KIND_TYPE_ALIAS_DECLARATION) {
                         if (self.deferral_depth > self.type_bindings[i].deferral_at_start) {
                             if (self.type_bindings[i].placeholder == types.TYPE_ID_NONE) {
                                 self.type_bindings[i].placeholder = self.new_alias_placeholder(a, i, name, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], [_]ast.NodeId{ ast.NODE_ID_NONE }[0..0], ast.NODE_ID_NONE)
                             }
                             return self.type_bindings[i].placeholder
+                        }
+                        // Through the extends clause of an interface it holds
+                        // (type I = C & {}; interface C extends I): the
+                        // interface's base cycle (TS2310), not the alias's.
+                        const hstart = self.type_bindings[i].heritage_at_start
+                        if (@len(self.heritage_stack) > hstart and self.heritage_deferrals[@len(self.heritage_stack) - 1] == self.deferral_depth) {
+                            self.report_base_cycle(a, f, hstart)
+                            return self.ts.any_type
                         }
                         const ta = f.type_alias_declaration(dnode)
                         self.error_at_node(a, f, ta.name, dg.TYPE_ALIAS_0_CIRCULARLY_REFERENCES_ITSELF, [_]str{ name }[0..])
@@ -517,8 +617,204 @@ const Checker = struct {
         return types.TYPE_ID_NONE
     }
 
+    // A deferred keyof or T[K] of a placeholder is evaluated again, and
+    // replaced, once the placeholder is.
+    fn note_derived_placeholder(inout self: Checker, a: Allocator, d: types.TypeId, of_placeholder: bool) void {
+        if (of_placeholder and !self.ts.is_live(d)) {
+            self.ts.mark_placeholder(d)
+            a.push(&self.derived_placeholders, d)
+        }
+    }
+
+    // Evaluates the deferred keyof and T[K] types whose operands no longer
+    // hold a placeholder, and replaces them by their values.
+    fn resolve_derived_placeholders(inout self: Checker, a: Allocator) void {
+        var progress = true
+        while (progress) {
+            progress = false
+            var from: Buf(types.TypeId) = .empty
+            defer a.free(from)
+            var to: Buf(types.TypeId) = .empty
+            defer a.free(to)
+            const old = @replace(&self.derived_placeholders, .empty)
+            defer a.free(old)
+            for (old[0..]) |d| {
+                var value = types.TYPE_ID_NONE
+                if (self.ts.kind(d) == types.TYPE_KIND_INDEX) {
+                    const target = self.ts.index_types[self.ts.data_idx(d)].target
+                    if (!self.ts.is_live(target) and !self.is_generic_type(a, target)) {
+                        value = self.get_index_type(a, target)
+                    }
+                } else {
+                    const x = self.ts.indexed_accesses[self.ts.data_idx(d)]
+                    if (!self.ts.is_live(x.object_type) and !self.ts.is_live(x.index_type) and !self.is_generic_type(a, x.object_type) and !self.is_generic_type(a, x.index_type)) {
+                        value = self.get_indexed_access_type(a, x.object_type, x.index_type)
+                    }
+                }
+                if (value != types.TYPE_ID_NONE and value != d) {
+                    a.push(&from, d)
+                    a.push(&to, value)
+                } else if (value == types.TYPE_ID_NONE) {
+                    a.push(&self.derived_placeholders, d)
+                }
+            }
+            if (@len(from) > 0) {
+                self.ts.replace_placeholders(a, from[0..], to[0..])
+                var bi: i64 = 0
+                while (bi < @len(self.type_bindings)) {
+                    self.type_bindings[bi].type_id = types.replaced_type(from[0..], to[0..], self.type_bindings[bi].type_id)
+                    bi = bi + 1
+                }
+                var mi: i64 = 0
+                while (mi < @len(from)) {
+                    a.push(&self.placeholder_map, PlaceholderEntry{ .placeholder = from[mi], .replacement = to[mi] })
+                    mi = mi + 1
+                }
+                self.relater.clear_cache(a)
+                progress = true
+            }
+        }
+    }
+
+    // A type argument's type. Those of an extends clause's base are resolved
+    // lazily in Go (MessagePort extends MessageEventTarget<MessagePort>).
+    fn get_type_argument_type(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId) types.TypeId {
+        const in_heritage = @len(self.heritage_stack) > 0 and self.heritage_deferrals[@len(self.heritage_stack) - 1] == self.deferral_depth
+        if (in_heritage) {
+            self.deferral_depth = self.deferral_depth + 1
+        }
+        const t = self.get_type_from_type_node(a, f, n)
+        if (in_heritage) {
+            self.deferral_depth = self.deferral_depth - 1
+        }
+        return t
+    }
+
+    // TS2310 on each interface from heritage_stack[at] on, at its name.
+    fn report_base_cycle(inout self: Checker, a: Allocator, f: ast.AstStore, at: i64) void {
+        const saved_sf = self.sf_id
+        var k = at
+        while (k < @len(self.heritage_stack)) {
+            const d = self.heritage_stack[k]
+            const nm = f.interface_declaration(d).name
+            self.sf_id = ast_util.get_source_file_of_node(f, d)
+            self.error_at_node(a, f, nm, dg.TYPE_0_RECURSIVELY_REFERENCES_ITSELF_AS_A_BASE_TYPE, [_]str{ f.identifier(nm).text }[0..])
+            k = k + 1
+        }
+        self.sf_id = saved_sf
+    }
+
+    // What placeholder p was replaced by, or TYPE_ID_NONE.
+    fn placeholder_replacement(self: Checker, p: types.TypeId) types.TypeId {
+        var i: i64 = @len(self.placeholder_map) - 1
+        while (i >= 0) {
+            if (self.placeholder_map[i].placeholder == p) {
+                return self.placeholder_map[i].replacement
+            }
+            i = i - 1
+        }
+        return types.TYPE_ID_NONE
+    }
+
+    // Finishes the interfaces whose bases are all made (or all of them,
+    // when force): the bases' members are merged into their objects in
+    // place, then their references are replaced.
+    fn process_interface_waiters(inout self: Checker, a: Allocator, f: ast.AstStore) void {
+        self.finish_interface_waiters(a, f, false)
+    }
+
+    fn finish_interface_waiters(inout self: Checker, a: Allocator, f: ast.AstStore, force: bool) void {
+        var progress = true
+        while (progress) {
+            progress = false
+            var wi: i64 = 0
+            while (wi < @len(self.interface_waiters)) {
+                var ready = true
+                const cw = self.interface_waiters[wi]
+                var bk: i64 = 0
+                while (bk < cw.bases_len) {
+                    if (self.placeholder_replacement(self.waiter_bases[cw.bases_start + bk]) == types.TYPE_ID_NONE) {
+                        ready = false
+                    }
+                    bk = bk + 1
+                }
+                if (!ready and !force) {
+                    wi = wi + 1
+                    continue
+                }
+                // Taken out of the list first: finishing it can finish others.
+                const w = self.remove_interface_waiter(a, wi)
+                if (w.binding >= @len(self.type_bindings)) {
+                    progress = true
+                    wi = 0
+                    continue
+                }
+                var props: Buf(types.PropertyInfo) = .empty
+                defer a.free(props)
+                var calls: Buf(types.SignatureId) = .empty
+                defer a.free(calls)
+                var ctors: Buf(types.SignatureId) = .empty
+                defer a.free(ctors)
+                var indexes: Buf(types.IndexInfo) = .empty
+                defer a.free(indexes)
+                const obj = self.ts.objects[self.ts.data_idx(w.obj)]
+                for (self.ts.props_of(obj.props)) |p| {
+                    a.push(&props, p)
+                }
+                for (self.ts.sig_ids_of(obj.call_sigs)) |sg| {
+                    a.push(&calls, sg)
+                }
+                for (self.ts.sig_ids_of(obj.construct_sigs)) |sg| {
+                    a.push(&ctors, sg)
+                }
+                for (self.ts.index_infos_of(obj.index_infos)) |ii| {
+                    a.push(&indexes, ii)
+                }
+                bk = 0
+                while (bk < w.bases_len) {
+                    const base_t = self.placeholder_replacement(self.waiter_bases[w.bases_start + bk])
+                    self.collect_base_members(a, base_t, &props, &calls, &ctors, &indexes)
+                    bk = bk + 1
+                }
+                const di = self.ts.data_idx(w.obj)
+                self.ts.objects[di].props = self.ts.push_props(a, props[0..])
+                self.ts.objects[di].call_sigs = self.ts.push_sig_ids(a, calls[0..])
+                self.ts.objects[di].construct_sigs = self.ts.push_sig_ids(a, ctors[0..])
+                self.ts.objects[di].index_infos = self.ts.push_index_infos(a, indexes[0..])
+                self.ts.mark_filled(a, w.obj)
+                // Relations found while it lacked its bases' members are stale.
+                self.relater.clear_cache(a)
+                const saved_sf = self.sf_id
+                self.sf_id = w.sf
+                self.type_bindings[w.binding].decl_node = ast.NODE_ID_NONE
+                self.type_bindings[w.binding].resolving = false
+                self.type_bindings[w.binding].type_id = w.obj
+                const final_t = self.resolve_alias_refs(a, f, w.binding, w.obj, true)
+                self.type_bindings[w.binding].type_id = final_t
+                self.sf_id = saved_sf
+                progress = true
+                wi = 0
+            }
+        }
+    }
+
+    fn remove_interface_waiter(inout self: Checker, a: Allocator, wi: i64) InterfaceWaiter {
+        const taken = self.interface_waiters[wi]
+        const old = @replace(&self.interface_waiters, .empty)
+        defer a.free(old)
+        var k: i64 = 0
+        while (k < @len(old)) {
+            if (k != wi) {
+                a.push(&self.interface_waiters, old[k])
+            }
+            k = k + 1
+        }
+        return taken
+    }
+
     fn new_alias_placeholder(inout self: Checker, a: Allocator, binding: i64, name: str, targs: []types.TypeId, nodes: []ast.NodeId, ref_node: ast.NodeId) types.TypeId {
         const p = self.ts.new_type_parameter(a, name, types.TYPE_ID_NONE, types.TYPE_ID_NONE)
+        self.ts.mark_placeholder(p)
         const start = @len(self.tp_pool)
         for (targs) |t| {
             a.push(&self.tp_pool, t)
@@ -533,6 +829,10 @@ const Checker = struct {
 
     // The index in alias_refs of placeholder id, or -1.
     fn alias_ref_of(self: Checker, id: types.TypeId) i64 {
+        // Only a placeholder not replaced yet has one.
+        if (!self.ts.is_live(id)) {
+            return -1
+        }
         var i: i64 = 0
         while (i < @len(self.alias_refs)) {
             if (self.alias_refs[i].placeholder == id) {
@@ -590,15 +890,25 @@ const Checker = struct {
     // Replaces the placeholders of the references to the type alias of
     // binding inside its declaration with its resolved type (instantiated
     // with their type arguments, when they are not its own type parameters).
-    fn resolve_alias_refs(inout self: Checker, a: Allocator, f: ast.AstStore, binding: i64, resolved_in: types.TypeId) types.TypeId {
+    // An interface's references (is_interface) are replaced the same way,
+    // by the interface and its instantiations.
+    fn resolve_alias_refs(inout self: Checker, a: Allocator, f: ast.AstStore, binding: i64, resolved_in: types.TypeId, is_interface: bool) types.TypeId {
         var tps: Buf(types.TypeId) = .empty
         defer a.free(tps)
         var k: i64 = 0
-        while (k < self.type_bindings[binding].alias_tps_len) {
-            a.push(&tps, self.tp_pool[self.type_bindings[binding].alias_tps_start + k])
-            k = k + 1
+        if (is_interface) {
+            if (self.ts.kind(resolved_in) == types.TYPE_KIND_OBJECT) {
+                for (self.ts.type_ids_of(self.ts.objects[self.ts.data_idx(resolved_in)].type_params)) |tp| {
+                    a.push(&tps, tp)
+                }
+            }
+        } else {
+            while (k < self.type_bindings[binding].alias_tps_len) {
+                a.push(&tps, self.tp_pool[self.type_bindings[binding].alias_tps_start + k])
+                k = k + 1
+            }
         }
-        const name = self.type_bindings[binding].alias_name
+        const name = if (is_interface) self.type_bindings[binding].name else self.type_bindings[binding].alias_name
         var has_refs = false
         for (self.alias_refs[0..]) |r| {
             if (r.binding == binding) {
@@ -612,20 +922,35 @@ const Checker = struct {
         // deferred type reference carries the alias.
         var resolved = resolved_in
         const rk = self.ts.kind(resolved)
-        if ((rk == types.TYPE_KIND_ARRAY or rk == types.TYPE_KIND_TUPLE) and self.ts.alias(resolved) == 0) {
+        if (!is_interface and (rk == types.TYPE_KIND_ARRAY or rk == types.TYPE_KIND_TUPLE) and self.ts.alias(resolved) == 0) {
             resolved = self.ts.with_alias(a, resolved, name, tps[0..])
         }
         var target = resolved
-        if (@len(tps) > 0 and self.is_aliasable_type(resolved)) {
+        if (!is_interface and @len(tps) > 0 and self.is_aliasable_type(resolved)) {
             target = self.ts.with_alias(a, resolved, name, tps[0..])
+        }
+        // An interface is written with its type parameters in a count error.
+        var shown = name
+        if (is_interface and @len(tps) > 0) {
+            var buf: Buf(u8) = .empty
+            defer a.free(buf)
+            a.append_str(&buf, name)
+            a.push(&buf, '<')
+            var pi: i64 = 0
+            while (pi < @len(tps)) {
+                if (pi > 0) {
+                    a.append_str(&buf, ", ")
+                }
+                a.append_str(&buf, self.ts.type_params[self.ts.data_idx(tps[pi])].name)
+                pi = pi + 1
+            }
+            a.push(&buf, '>')
+            shown = a.leak(buf)
         }
         var from: Buf(types.TypeId) = .empty
         defer a.free(from)
         var to: Buf(types.TypeId) = .empty
         defer a.free(to)
-        var roots: Buf(types.TypeId) = .empty
-        defer a.free(roots)
-        a.push(&roots, resolved)
         // The references, then the copies instantiating them makes (the
         // next of R<string> inside R<T>), until there are no new ones.
         var refs: Buf(AliasRef) = .empty
@@ -652,7 +977,7 @@ const Checker = struct {
             while (done < @len(refs)) {
                 const r = refs[done]
                 done = done + 1
-                self.resolve_alias_ref(a, f, r, tps[0..], resolved, target, name, &from, &to, &roots)
+                self.resolve_alias_ref(a, f, r, tps[0..], resolved, target, name, shown, is_interface, &from, &to)
             }
         }
         self.alias_expansion_budget = saved_budget
@@ -669,22 +994,15 @@ const Checker = struct {
         for (rest) |r| {
             a.push(&self.alias_refs, r)
         }
-        // The types of the other bindings may hold the placeholders too
-        // (B<T>'s inside A, of which A has only B<string>).
-        for (self.type_bindings[0..]) |tb| {
-            if (tb.type_id != types.TYPE_ID_NONE) {
-                a.push(&roots, tb.type_id)
-            }
+        self.ts.replace_placeholders(a, from[0..], to[0..])
+        self.resolve_derived_placeholders(a)
+        // Relations found while these types held placeholders are stale.
+        self.relater.clear_cache(a)
+        var mi: i64 = 0
+        while (mi < @len(from)) {
+            a.push(&self.placeholder_map, PlaceholderEntry{ .placeholder = from[mi], .replacement = to[mi] })
+            mi = mi + 1
         }
-        // And the arguments whose constraints are still to be checked.
-        var ri2 = pending_start
-        while (ri2 < @len(self.pending_constraint_checks)) {
-            for (self.pending_constraint_checks[ri2].targs[0..]) |t| {
-                a.push(&roots, t)
-            }
-            ri2 = ri2 + 1
-        }
-        self.ts.replace_placeholders(a, roots[0..], from[0..], to[0..])
         // Aliases resolved to a placeholder (type B = A inside A).
         var bi: i64 = 0
         while (bi < @len(self.type_bindings)) {
@@ -711,7 +1029,7 @@ const Checker = struct {
     // parameters tps: target for its own type parameters, else the alias
     // instantiated (any for non-uniform recursion, the error type for a
     // wrong argument count).
-    fn resolve_alias_ref(inout self: Checker, a: Allocator, f: ast.AstStore, r: AliasRef, tps: []types.TypeId, resolved: types.TypeId, target: types.TypeId, name: str, inout from: Buf(types.TypeId), inout to: Buf(types.TypeId), inout roots: Buf(types.TypeId)) void {
+    fn resolve_alias_ref(inout self: Checker, a: Allocator, f: ast.AstStore, r: AliasRef, tps: []types.TypeId, resolved: types.TypeId, target: types.TypeId, name: str, shown: str, is_interface: bool, inout from: Buf(types.TypeId), inout to: Buf(types.TypeId)) void {
         var targs: Buf(types.TypeId) = .empty
         defer a.free(targs)
         var k: i64 = 0
@@ -730,9 +1048,9 @@ const Checker = struct {
         }
         if (r.ref_node != ast.NODE_ID_NONE and (@len(targs) < min_type_args or @len(targs) > @len(tps))) {
             if (min_type_args == @len(tps)) {
-                self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_1_TYPE_ARGUMENT_S, [_]str{ name, int_str_leaked(a, @len(tps)) }[0..])
+                self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_1_TYPE_ARGUMENT_S, [_]str{ shown, int_str_leaked(a, @len(tps)) }[0..])
             } else {
-                self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_BETWEEN_1_AND_2_TYPE_ARGUMENTS, [_]str{ name, int_str_leaked(a, min_type_args), int_str_leaked(a, @len(tps)) }[0..])
+                self.error_at_node(a, f, r.ref_node, dg.GENERIC_TYPE_0_REQUIRES_BETWEEN_1_AND_2_TYPE_ARGUMENTS, [_]str{ shown, int_str_leaked(a, min_type_args), int_str_leaked(a, @len(tps)) }[0..])
             }
             a.push(&from, r.placeholder)
             a.push(&to, self.ts.error_type)
@@ -791,9 +1109,13 @@ const Checker = struct {
             }
             const saved_depth = self.alias_expansion_depth
             self.alias_expansion_depth = r.depth + 1
-            t = self.instantiate_type(a, resolved, tps, targs[0..])
+            if (is_interface) {
+                t = if (self.ts.kind(resolved) == types.TYPE_KIND_OBJECT) self.instantiate_declared_type(a, resolved, tps, targs[0..]) else resolved
+            } else {
+                t = self.instantiate_type(a, resolved, tps, targs[0..])
+            }
             self.alias_expansion_depth = saved_depth
-            if (t != resolved and self.is_aliasable_type(resolved) and self.is_aliasable_type(t)) {
+            if (!is_interface and t != resolved and self.is_aliasable_type(resolved) and self.is_aliasable_type(t)) {
                 t = self.ts.with_alias(a, t, name, targs[0..])
             }
         }
@@ -802,7 +1124,6 @@ const Checker = struct {
         }
         a.push(&from, r.placeholder)
         a.push(&to, t)
-        a.push(&roots, t)
     }
 
     fn resolve_type_decl(inout self: Checker, a: Allocator, f: ast.AstStore, s: ast.NodeId, decl_depth: i64) types.TypeId {
@@ -857,10 +1178,12 @@ const Checker = struct {
             if (tp.constraint != ast.NODE_ID_NONE) {
                 const constr = self.get_type_from_type_node(a, f, tp.constraint)
                 self.ts.type_params[self.ts.data_idx(tid)].constraint = constr
+                self.ts.mark_filled(a, tid)
             }
             if (tp.default_type != ast.NODE_ID_NONE) {
                 const def_t = self.get_type_from_type_node(a, f, tp.default_type)
                 self.ts.type_params[self.ts.data_idx(tid)].default_type = def_t
+                self.ts.mark_filled(a, tid)
             }
             i = i + 1
         }
@@ -1127,6 +1450,7 @@ const Checker = struct {
         self.ts.objects[si].call_sigs = cs_span
         self.ts.objects[si].construct_sigs = ks_span
         self.ts.objects[si].index_infos = ii_span
+        self.ts.mark_filled(a, shell)
     }
 
     fn instantiate_signature(inout self: Checker, a: Allocator, sig_id: types.SignatureId, tps: []types.TypeId, targs: []types.TypeId) types.SignatureId {
@@ -1203,6 +1527,21 @@ const Checker = struct {
                     if (self.could_contain_type_parameters(t, tps, depth + 1)) {
                         return true
                     }
+                }
+                // A named interface or class: by its type arguments, or for
+                // the declared generic type its type parameters
+                // (couldContainTypeVariables reads only those of a reference).
+                if (@len(obj.name) != 0) {
+                    if (obj.type_args.len == 0) {
+                        for (self.ts.type_ids_of(obj.type_params)) |tp| {
+                            for (tps) |m| {
+                                if (m == tp) {
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    return false
                 }
                 for (self.ts.props_of(obj.props)) |p| {
                     if (self.could_contain_type_parameters(p.type_id, tps, depth + 1)) {
@@ -1360,6 +1699,7 @@ const Checker = struct {
                 const new_el = self.instantiate_type(a, arr.element_type, tps, targs)
                 self.pop_instantiation(a, start)
                 self.ts.arrays[self.ts.data_idx(shell)].element_type = new_el
+                self.ts.mark_filled(a, shell)
                 return shell
             }
             types.TYPE_KIND_TUPLE => {
@@ -1389,6 +1729,7 @@ const Checker = struct {
                 }
                 const si = self.ts.data_idx(shell)
                 self.ts.tuples[si].element_types = self.ts.push_type_ids(a, ets[0..])
+                self.ts.mark_filled(a, shell)
                 self.ts.tuples[si].element_flags = self.ts.push_elem_flags(a, efs[0..])
                 self.pop_instantiation(a, start)
                 return shell
@@ -1412,6 +1753,14 @@ const Checker = struct {
                 for (self.ts.type_ids_of(obj.type_args)) |t| {
                     a.push(&new_targs, t)
                 }
+                // A generic interface itself (its members' Node<T>) is the
+                // reference with its type parameters as type arguments.
+                const declared = @len(obj.name) != 0 and obj.type_args.len == 0 and obj.type_params.len > 0
+                if (declared) {
+                    for (self.ts.type_ids_of(obj.type_params)) |tp| {
+                        a.push(&new_targs, tp)
+                    }
+                }
                 var i: i64 = 0
                 while (i < @len(new_targs)) {
                     new_targs[i] = self.instantiate_type(a, new_targs[i], tps, targs)
@@ -1424,7 +1773,10 @@ const Checker = struct {
                 if (memo != types.TYPE_ID_NONE) {
                     return memo
                 }
-                const shell = self.new_object_shell(a, id, obj.name, new_targs[0..], false)
+                const shell = self.new_object_shell(a, id, obj.name, new_targs[0..], declared)
+                if (declared) {
+                    self.ts.objects[self.ts.data_idx(shell)].reference_target = id
+                }
                 const result = self.instantiate_alias(a, id, shell, tps, targs)
                 const start = self.push_instantiation(a, id, tps, targs, result)
                 self.fill_instantiated_object(a, id, shell, tps, targs)
@@ -1589,7 +1941,9 @@ const Checker = struct {
     // keyof t (Go: getIndexType).
     fn get_index_type(inout self: Checker, a: Allocator, t: types.TypeId) types.TypeId {
         if (self.is_generic_type(a, t)) {
-            return self.ts.get_index_type_deferred(a, t)
+            const d = self.ts.get_index_type_deferred(a, t)
+            self.note_derived_placeholder(a, d, self.ts.is_live(t))
+            return d
         }
         // An object being instantiated has its source's keys.
         const ip = self.in_progress_instantiation(t)
@@ -1673,7 +2027,9 @@ const Checker = struct {
     // object_type[index_type] (Go: getIndexedAccessType).
     fn get_indexed_access_type(inout self: Checker, a: Allocator, object_type: types.TypeId, index_type: types.TypeId) types.TypeId {
         if (self.is_generic_type(a, object_type) or self.is_generic_type(a, index_type)) {
-            return self.ts.get_indexed_access_type_deferred(a, object_type, index_type)
+            const d = self.ts.get_indexed_access_type_deferred(a, object_type, index_type)
+            self.note_derived_placeholder(a, d, self.ts.is_live(object_type) or self.ts.is_live(index_type))
+            return d
         }
         // Of an object being instantiated: its source's, instantiated.
         const ip = self.in_progress_instantiation(object_type)
@@ -3069,9 +3425,11 @@ const Checker = struct {
                 a.push(&resolved_tps, ResolvedTypeParameter{ .decl = d, .index = ti, .constraint = con_t, .default_type = def_t })
                 if (self.ts.type_params[tidx].default_type == types.TYPE_ID_NONE and def_t != types.TYPE_ID_NONE) {
                     self.ts.type_params[tidx].default_type = def_t
+                    self.ts.mark_filled(a, iface_tps[ti])
                 }
                 if (self.ts.type_params[tidx].constraint == types.TYPE_ID_NONE and con_t != types.TYPE_ID_NONE) {
                     self.ts.type_params[tidx].constraint = con_t
+                    self.ts.mark_filled(a, iface_tps[ti])
                     constraint_nodes[ti] = tpd.constraint
                 }
                 ti = ti + 1
@@ -3119,11 +3477,15 @@ const Checker = struct {
         defer a.free(base_indexes)
         var hclauses: Buf(ast.NodeId) = .empty
         defer a.free(hclauses)
+        var pending_bases: Buf(types.TypeId) = .empty
+        defer a.free(pending_bases)
         for (decls) |d| {
             for (f.node_list_nodes(f.interface_declaration(d).heritage_clauses)) |hc| {
                 a.push(&hclauses, hc)
             }
         }
+        a.push(&self.heritage_stack, decls[0])
+        a.push(&self.heritage_deferrals, self.deferral_depth)
         var hi: i64 = 0
         while (hi < @len(hclauses)) {
             self.sf_id = ast_util.get_source_file_of_node(f, hclauses[hi])
@@ -3146,13 +3508,20 @@ const Checker = struct {
                             base_t = self.lookup_type(a, f, f.identifier(ewta.expression).text)
                         }
                     }
-                    self.collect_base_members(a, base_t, &base_props, &base_calls, &base_ctors, &base_indexes)
+                    // A base still being made is merged in once it is.
+                    if (base_t != types.TYPE_ID_NONE and self.alias_ref_of(base_t) >= 0) {
+                        a.push(&pending_bases, base_t)
+                    } else {
+                        self.collect_base_members(a, base_t, &base_props, &base_calls, &base_ctors, &base_indexes)
+                    }
                     hj = hj + 1
                 }
             }
             self.pop_scope(a)
             hi = hi + 1
         }
+        _ = a.pop(&self.heritage_stack)
+        _ = a.pop(&self.heritage_deferrals)
 
         // An interface's members are resolved lazily in Go. Each declaration's
         // in its own file; a later declaration's overloads come first
@@ -3228,6 +3597,12 @@ const Checker = struct {
             a.push(&index_infos, ii)
         }
         self.pop_scope(a)
+        while (@len(self.last_pending_bases) > 0) {
+            _ = a.pop(&self.last_pending_bases)
+        }
+        for (pending_bases[0..]) |b| {
+            a.push(&self.last_pending_bases, b)
+        }
 
         return self.ts.new_object_type(
             a,
@@ -3913,10 +4288,17 @@ const Checker = struct {
             while (bj >= 0) {
                 if (self.type_bindings[bj].name == nm) {
                     if (self.type_bindings[bj].placeholder == found) {
+                        // A bare reference to a declaration without type
+                        // parameters is the one placeholder (so that two
+                        // constraints naming it are identical).
+                        const dn = self.type_bindings[bj].decl_node
+                        if (@len(targ_nodes) == 0 and dn != ast.NODE_ID_NONE and declaration_type_parameter_count(f, dn) == 0) {
+                            return found
+                        }
                         var targs: Buf(types.TypeId) = .empty
                         defer a.free(targs)
                         for (targ_nodes) |tn| {
-                            a.push(&targs, self.get_type_from_type_node(a, f, tn))
+                            a.push(&targs, self.get_type_argument_type(a, f, tn))
                         }
                         return self.new_alias_placeholder(a, bj, nm, targs[0..], targ_nodes, ref_node)
                     }
@@ -3965,7 +4347,7 @@ const Checker = struct {
         var targs: Buf(types.TypeId) = .empty
         defer a.free(targs)
         for (targ_nodes) |tn| {
-            a.push(&targs, self.get_type_from_type_node(a, f, tn))
+            a.push(&targs, self.get_type_argument_type(a, f, tn))
         }
         var min_type_args: i64 = 0
         var ti: i64 = 0
@@ -4020,6 +4402,28 @@ const Checker = struct {
     }
 
     fn check_type_argument_constraints(inout self: Checker, a: Allocator, f: ast.AstStore, tps: []types.TypeId, targs: []types.TypeId, targ_nodes: []ast.NodeId) void {
+        // A constraint or argument naming a declaration still being made
+        // (NodeListOf<TNode extends Node> inside Node) is checked at the end.
+        var pending = false
+        var pk: i64 = 0
+        while (pk < @len(tps) and !pending) {
+            pending = self.holds_pending_placeholder(a, self.ts.type_params[self.ts.data_idx(tps[pk])].constraint) or (pk < @len(targs) and self.holds_pending_placeholder(a, targs[pk]))
+            pk = pk + 1
+        }
+        if (pending and !self.checking_late_constraints) {
+            var pc = PendingConstraintCheck{ .sf = self.sf_id, .tps = .empty, .targs = .empty, .nodes = .empty }
+            for (tps) |t| {
+                a.push(&pc.tps, t)
+            }
+            for (targs) |t| {
+                a.push(&pc.targs, t)
+            }
+            for (targ_nodes) |nd| {
+                a.push(&pc.nodes, nd)
+            }
+            a.push(&self.late_constraint_checks, pc)
+            return
+        }
         if (self.defer_constraint_checks > 0) {
             var pc = PendingConstraintCheck{ .sf = self.sf_id, .tps = .empty, .targs = .empty, .nodes = .empty }
             for (tps) |t| {
@@ -4047,6 +4451,123 @@ const Checker = struct {
             }
             i = i + 1
         }
+    }
+
+    // Whether t is, or holds anywhere inside, a placeholder of a declaration
+    // still being made. Past a bound it answers yes: the check is only put
+    // off then.
+    fn holds_pending_placeholder(self: Checker, a: Allocator, t: types.TypeId) bool {
+        if (t == types.TYPE_ID_NONE or self.ts.live_count == 0) {
+            return false
+        }
+        var seen: Buf(types.TypeId) = .empty
+        defer a.free(seen)
+        var stack: Buf(types.TypeId) = .empty
+        defer a.free(stack)
+        a.push(&stack, t)
+        while (@len(stack) > 0) {
+            const id = stack[@len(stack) - 1]
+            _ = a.pop(&stack)
+            if (id == types.TYPE_ID_NONE or contains_type_id(seen[0..], id)) {
+                continue
+            }
+            if (@len(seen) > 2000) {
+                return true
+            }
+            a.push(&seen, id)
+            if (self.ts.is_live(id)) {
+                return true
+            }
+            const di = self.ts.data_idx(id)
+            switch (self.ts.kind(id)) {
+                types.TYPE_KIND_TYPE_PARAMETER => {
+                    a.push(&stack, self.ts.type_params[di].constraint)
+                }
+                types.TYPE_KIND_UNION, types.TYPE_KIND_INTERSECTION => {
+                    for (self.ts.union_or_intersection_types(id)) |m| {
+                        a.push(&stack, m)
+                    }
+                }
+                types.TYPE_KIND_ARRAY => {
+                    a.push(&stack, self.ts.arrays[di].element_type)
+                }
+                types.TYPE_KIND_TUPLE => {
+                    for (self.ts.type_ids_of(self.ts.tuples[di].element_types)) |e| {
+                        a.push(&stack, e)
+                    }
+                }
+                types.TYPE_KIND_OBJECT => {
+                    const obj = self.ts.objects[di]
+                    for (self.ts.type_ids_of(obj.type_args)) |x| {
+                        a.push(&stack, x)
+                    }
+                    // A named interface's members are its own business.
+                    if (@len(obj.name) == 0) {
+                        for (self.ts.props_of(obj.props)) |p| {
+                            a.push(&stack, p.type_id)
+                        }
+                        for (self.ts.index_infos_of(obj.index_infos)) |ii| {
+                            a.push(&stack, ii.value_type)
+                        }
+                        for (self.ts.sig_ids_of(obj.call_sigs)) |sg| {
+                            const sig = self.ts.signature(sg)
+                            a.push(&stack, sig.return_type)
+                            for (self.ts.params_of(sig.params)) |p| {
+                                a.push(&stack, p.type_id)
+                            }
+                        }
+                        for (self.ts.sig_ids_of(obj.construct_sigs)) |sg| {
+                            const sig = self.ts.signature(sg)
+                            a.push(&stack, sig.return_type)
+                            for (self.ts.params_of(sig.params)) |p| {
+                                a.push(&stack, p.type_id)
+                            }
+                        }
+                    }
+                }
+                types.TYPE_KIND_INDEX => {
+                    a.push(&stack, self.ts.index_types[di].target)
+                }
+                types.TYPE_KIND_INDEXED_ACCESS => {
+                    a.push(&stack, self.ts.indexed_accesses[di].object_type)
+                    a.push(&stack, self.ts.indexed_accesses[di].index_type)
+                }
+                types.TYPE_KIND_CONDITIONAL => {
+                    const d = self.ts.conditionals[di]
+                    a.push(&stack, d.check_type)
+                    a.push(&stack, d.extends_type)
+                    a.push(&stack, d.true_type)
+                    a.push(&stack, d.false_type)
+                }
+                types.TYPE_KIND_MAPPED => {
+                    const d = self.ts.mappeds[di]
+                    a.push(&stack, d.constraint_type)
+                    a.push(&stack, d.template_type)
+                }
+                else => {}
+            }
+        }
+        return false
+    }
+
+    // The constraint checks put off until every declaration is made.
+    fn run_late_constraint_checks(inout self: Checker, a: Allocator, f: ast.AstStore) void {
+        const checks = @replace(&self.late_constraint_checks, .empty)
+        defer a.free(checks)
+        self.checking_late_constraints = true
+        for (checks) |pc| {
+            var targs: Buf(types.TypeId) = .empty
+            defer a.free(targs)
+            for (pc.targs[0..]) |t| {
+                const r = self.placeholder_replacement(t)
+                a.push(&targs, if (r != types.TYPE_ID_NONE) r else t)
+            }
+            const saved = self.sf_id
+            self.sf_id = pc.sf
+            self.check_type_argument_constraints(a, f, pc.tps[0..], targs[0..], pc.nodes[0..])
+            self.sf_id = saved
+        }
+        self.checking_late_constraints = false
     }
 
     // Whether a type argument that is not assignable to its constraint breaks
@@ -6125,6 +6646,14 @@ fn alias_ref_listed(refs: []AliasRef, placeholder: types.TypeId) bool {
     return false
 }
 
+fn declaration_type_parameter_count(f: ast.AstStore, n: ast.NodeId) i64 {
+    switch (f.kind(n)) {
+        kind_gen.KIND_INTERFACE_DECLARATION => { return @len(f.node_list_nodes(f.interface_declaration(n).type_parameters)) }
+        kind_gen.KIND_TYPE_ALIAS_DECLARATION => { return @len(f.node_list_nodes(f.type_alias_declaration(n).type_parameters)) }
+        else => { return -1 }
+    }
+}
+
 // The receiver of a call to callee: o in o.m(), o["m"]() and (o.m)()
 // (getThisArgumentOfCall), or NODE_ID_NONE.
 fn get_this_argument_of_call(f: ast.AstStore, callee: ast.NodeId) ast.NodeId {
@@ -6369,6 +6898,15 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .instantiation_depth = 0,
         .alias_refs = .empty,
         .variances = .empty,
+        .interface_waiters = .empty,
+        .late_constraint_checks = .empty,
+        .heritage_stack = .empty,
+        .heritage_deferrals = .empty,
+        .derived_placeholders = .empty,
+        .checking_late_constraints = false,
+        .waiter_bases = .empty,
+        .last_pending_bases = .empty,
+        .placeholder_map = .empty,
         .alias_ref_nodes = .empty,
         .alias_expansion_depth = 0,
         .alias_expansion_budget = 0,
@@ -6442,6 +6980,9 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         a.free(old_next)
         round = round + 1
     }
+    // Interfaces still waiting (a base cycle) are finished without them.
+    c.finish_interface_waiters(a, f, true)
+    c.run_late_constraint_checks(a, f)
     // A declaration checked twice (hoisted, then checked) reports its errors
     // once, as Go's checker resolves it once.
     drop_duplicate_diagnostics(a, c.diags, &c.diag_ids)
@@ -6466,6 +7007,14 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
     a.free(c.tp_pool)
     a.free(c.alias_refs)
     a.free(c.variances)
+    a.free(c.interface_waiters)
+    a.free(c.late_constraint_checks)
+    a.free(c.heritage_stack)
+    a.free(c.heritage_deferrals)
+    a.free(c.derived_placeholders)
+    a.free(c.waiter_bases)
+    a.free(c.last_pending_bases)
+    a.free(c.placeholder_map)
     a.free(c.alias_ref_nodes)
     a.free(c.instantiations)
     a.free(c.instantiation_pool)

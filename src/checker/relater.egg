@@ -111,8 +111,12 @@ const Relater = struct {
         return self.is_type_related_to(a, ts, source, target, RELATION_IDENTITY)
     }
 
-    fn is_type_related_to(inout self: Relater, a: Allocator, ts: types.TypeStore, source_in: types.TypeId, target: types.TypeId, rel: RelationKind) bool {
+    fn is_type_related_to(inout self: Relater, a: Allocator, ts: types.TypeStore, source_in: types.TypeId, target_in: types.TypeId, rel: RelationKind) bool {
+        // The paired type parameters of two generic signatures stand for
+        // each other on either side: a callback parameter relates the
+        // target's to the source's.
         const source = if (@len(self.tp_src) > 0) self.map_type_param(source_in) else source_in
+        const target = if (@len(self.tp_src) > 0) self.map_type_param(target_in) else target_in
         if (source == target) {
             return true
         }
@@ -446,6 +450,16 @@ const Relater = struct {
     fn is_related_structured(inout self: Relater, a: Allocator, ts: types.TypeStore, source: types.TypeId, target: types.TypeId, rel: RelationKind) bool {
         const sfl = ts.flags(source)
         const tfl = ts.flags(target)
+
+        // Two indexed access types: by their object and index types
+        // (structuredTypeRelatedTo).
+        if (ts.kind(source) == types.TYPE_KIND_INDEXED_ACCESS and ts.kind(target) == types.TYPE_KIND_INDEXED_ACCESS) {
+            const sx = ts.indexed_accesses[ts.data_idx(source)]
+            const tx = ts.indexed_accesses[ts.data_idx(target)]
+            if (self.is_type_related_to(a, ts, sx.object_type, tx.object_type, rel) and self.is_type_related_to(a, ts, sx.index_type, tx.index_type, rel)) {
+                return true
+            }
+        }
 
         // 1. Source is Union (including `boolean = false | true` when target is a union like `true | false | number`)
         if (tf.type_flags_has(sfl, tf.TYPE_FLAGS_UNION)) {
