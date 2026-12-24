@@ -95,3 +95,11 @@ file /thisparam/a.ts
   semantic TS2684 /thisparam/a.ts(197,198): The 'this' context of type 'Other' is not assignable to method's 'this' of type 'Counter'.
   semantic TS2322 /thisparam/a.ts(369,371): Type 'string' is not assignable to type 'number'.
   semantic TS2684 /thisparam/a.ts(449,456): The 'this' context of type 'void' is not assignable to method's 'this' of type 'Counter'.
+=== /thisparam2/tsconfig.json
+file /thisparam2/b.ts
+file /thisparam2/c.ts
+file /thisparam2/a.ts
+  semantic TS2684 /thisparam2/a.ts(264,266): The 'this' context of type 'Other' is not assignable to method's 'this' of type 'Counter'.
+  semantic TS2322 /thisparam2/a.ts(709,717): Type 'string' is not assignable to type '"a"'.
+  semantic TS2322 /thisparam2/a.ts(857,863): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /thisparam2/a.ts(945,947): Type '(this: Counter, x: number) => void' is not assignable to type 'null'.

@@ -914,6 +914,9 @@ const Checker = struct {
 
     fn instantiate_object_type(inout self: Checker, a: Allocator, id: types.TypeId, tps: []types.TypeId, targs: []types.TypeId, name: str, type_args: []types.TypeId, as_reference: bool) types.TypeId {
         const shell = self.new_object_shell(a, id, name, type_args, as_reference)
+        if (as_reference) {
+            self.ts.objects[self.ts.data_idx(shell)].reference_target = id
+        }
         self.fill_instantiated_object(a, id, shell, tps, targs)
         return shell
     }
@@ -922,7 +925,7 @@ const Checker = struct {
     // instantiation can refer to it before its members are made.
     fn new_object_shell(inout self: Checker, a: Allocator, id: types.TypeId, name: str, type_args: []types.TypeId, as_reference: bool) types.TypeId {
         const obj_flags = self.ts.object_flags(id)
-        return self.ts.new_object_type(
+        const shell = self.ts.new_object_type(
             a,
             if (as_reference) obj_flags | tf.OBJECT_FLAGS_REFERENCE else obj_flags,
             name,
@@ -933,6 +936,15 @@ const Checker = struct {
             [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
             [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
         )
+        // A reference instantiated again instantiates the same declared type.
+        self.ts.objects[self.ts.data_idx(shell)].reference_target = self.ts.objects[self.ts.data_idx(id)].reference_target
+        return shell
+    }
+
+    // The generic declared type a reference instantiates, or t itself.
+    fn reference_target_of(self: Checker, t: types.TypeId) types.TypeId {
+        const rt = self.ts.objects[self.ts.data_idx(t)].reference_target
+        return if (rt != types.TYPE_ID_NONE) rt else t
     }
 
     // Gives shell the members of id instantiated with the mapper.
@@ -1019,6 +1031,7 @@ const Checker = struct {
         const ret = self.instantiate_type(a, sig.return_type, tps, targs)
         const inst = self.ts.new_signature(a, sig.kind, own_tps[0..], params[0..], ret)
         self.ts.signatures[@as(i64, @as(u32, inst))].this_type = self.instantiate_type(a, sig.this_type, tps, targs)
+        self.ts.signatures[@as(i64, @as(u32, inst))].is_method = sig.is_method
         return inst
     }
 
@@ -1106,6 +1119,9 @@ const Checker = struct {
 
     fn signature_could_contain_type_parameters(self: Checker, sig_id: types.SignatureId, tps: []types.TypeId, depth: i64) bool {
         const sig = self.ts.signature(sig_id)
+        if (self.could_contain_type_parameters(sig.this_type, tps, depth)) {
+            return true
+        }
         for (self.ts.params_of(sig.params)) |p| {
             if (self.could_contain_type_parameters(p.type_id, tps, depth)) {
                 return true
@@ -3182,7 +3198,7 @@ const Checker = struct {
                 kind_gen.KIND_METHOD_DECLARATION => {
                     const md = f.method_declaration(m)
                     if (md.name != ast.NODE_ID_NONE and f.kind(md.name) == kind_gen.KIND_IDENTIFIER) {
-                        const fn_t = self.get_function_like_type(a, f, md.type_parameters, md.parameters, md.type_, tf.SIGNATURE_KIND_CALL)
+                        const fn_t = self.get_method_type(a, f, md.type_parameters, md.parameters, md.type_)
                         a.push(&props, types.PropertyInfo{
                             .name = f.identifier(md.name).text,
                             .type_id = fn_t,
@@ -3333,7 +3349,9 @@ const Checker = struct {
                                 for (self.ts.sig_ids_of(pobj.call_sigs)) |sg| {
                                     a.push(&sigs, sg)
                                 }
-                                a.push(&sigs, self.build_signature(a, f, ms.type_parameters, ms.parameters, ms.type_, tf.SIGNATURE_KIND_CALL))
+                                const msig = self.build_signature(a, f, ms.type_parameters, ms.parameters, ms.type_, tf.SIGNATURE_KIND_CALL)
+                                self.ts.signatures[@as(i64, @as(u32, msig))].is_method = true
+                                a.push(&sigs, msig)
                                 props[prev].type_id = self.ts.new_object_type(
                                     a,
                                     tf.OBJECT_FLAGS_ANONYMOUS,
@@ -3349,7 +3367,7 @@ const Checker = struct {
                             }
                         }
                         if (!merged) {
-                            var fn_t = self.get_function_like_type(a, f, ms.type_parameters, ms.parameters, ms.type_, tf.SIGNATURE_KIND_CALL)
+                            var fn_t = self.get_method_type(a, f, ms.type_parameters, ms.parameters, ms.type_)
                             if (is_opt) {
                                 fn_t = self.add_undefined_if_strict(a, fn_t)
                             }
@@ -3467,6 +3485,14 @@ const Checker = struct {
         const sig = self.ts.new_signature(a, kind, tps[0..], params[0..], ret_t)
         self.ts.signatures[@as(i64, @as(u32, sig))].this_type = this_t
         return sig
+    }
+
+    // The type of a method: its signature's parameters are compared
+    // bivariantly (strictFunctionTypes leaves methods out).
+    fn get_method_type(inout self: Checker, a: Allocator, f: ast.AstStore, tp_list: ast.NodeListId, param_list: ast.NodeListId, ret_node: ast.NodeId) types.TypeId {
+        const sig = self.build_signature(a, f, tp_list, param_list, ret_node, tf.SIGNATURE_KIND_CALL)
+        self.ts.signatures[@as(i64, @as(u32, sig))].is_method = true
+        return self.ts.new_function_type(a, sig)
     }
 
     fn get_function_like_type(inout self: Checker, a: Allocator, f: ast.AstStore, tp_list: ast.NodeListId, param_list: ast.NodeListId, ret_node: ast.NodeId, kind: tf.SignatureKind) types.TypeId {
@@ -5757,9 +5783,10 @@ const Checker = struct {
         }
         // The receiver against the this type (TS2684 at the receiver);
         // its failure is the candidate's argument failure.
-        if (this_type != types.TYPE_ID_NONE and this_arg != types.TYPE_ID_NONE and !self.relater.is_type_assignable_to(a, self.ts, this_arg, this_type)) {
-            const callee = f.call_expression(call_node).expression
-            const receiver = if (f.kind(callee) == kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION) f.property_access_expression(callee).expression else call_node
+        // A this of void lets any receiver call it (isSignatureApplicable).
+        if (this_type != types.TYPE_ID_NONE and this_arg != types.TYPE_ID_NONE and !tf.type_flags_has(self.ts.flags(this_type), tf.TYPE_FLAGS_VOID) and !self.relater.is_type_assignable_to(a, self.ts, this_arg, this_type)) {
+            const receiver_node = get_this_argument_of_call(f, f.call_expression(call_node).expression)
+            const receiver = if (receiver_node != ast.NODE_ID_NONE) receiver_node else call_node
             const saved_first = self.first_suppressed_node
             self.first_suppressed_node = ast.NODE_ID_NONE
             self.error_at_node(a, f, receiver, dg.THE_THIS_CONTEXT_OF_TYPE_0_IS_NOT_ASSIGNABLE_TO_METHOD_S_THIS_OF_TYPE_1, [_]str{ self.type_str_leaked(a, this_arg), self.type_str_leaked(a, this_type) }[0..])
@@ -5919,9 +5946,10 @@ const Checker = struct {
                 // The receiver of a method call (getThisArgumentOfCall),
                 // void for another call.
                 var this_arg = self.ts.void_type
-                if (f.kind(ce.expression) == kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION) {
+                const receiver = get_this_argument_of_call(f, ce.expression)
+                if (receiver != ast.NODE_ID_NONE) {
                     this_arg = types.TYPE_ID_NONE
-                    if (self.node_types.get(f.property_access_expression(ce.expression).expression)) |rt| {
+                    if (self.node_types.get(receiver)) |rt| {
                         this_arg = rt
                     }
                 }
@@ -5977,6 +6005,25 @@ fn alias_ref_listed(refs: []AliasRef, placeholder: types.TypeId) bool {
         }
     }
     return false
+}
+
+// The receiver of a call to callee: o in o.m(), o["m"]() and (o.m)()
+// (getThisArgumentOfCall), or NODE_ID_NONE.
+fn get_this_argument_of_call(f: ast.AstStore, callee: ast.NodeId) ast.NodeId {
+    var e = callee
+    while (e != ast.NODE_ID_NONE and f.kind(e) == kind_gen.KIND_PARENTHESIZED_EXPRESSION) {
+        e = f.parenthesized_expression(e).expression
+    }
+    if (e == ast.NODE_ID_NONE) {
+        return ast.NODE_ID_NONE
+    }
+    if (f.kind(e) == kind_gen.KIND_PROPERTY_ACCESS_EXPRESSION) {
+        return f.property_access_expression(e).expression
+    }
+    if (f.kind(e) == kind_gen.KIND_ELEMENT_ACCESS_EXPRESSION) {
+        return f.element_access_expression(e).expression
+    }
+    return ast.NODE_ID_NONE
 }
 
 // Whether a parameter is written with a literal type (SignatureFlagsHasLiteralTypes).

@@ -66,6 +66,7 @@ const SignatureData = struct {
     params: Span      // into TypeStore.param_pool
     return_type: TypeId
     this_type: TypeId // the type of the this parameter, or TYPE_ID_NONE
+    is_method: bool // declared as a method: its parameters are compared bivariantly
 }
 
 const TypeHeader = struct {
@@ -116,6 +117,7 @@ const ObjectTypeData = struct {
     call_sigs: Span   // into sig_id_pool
     construct_sigs: Span // into sig_id_pool
     index_infos: Span // into index_info_pool
+    reference_target: TypeId // for a reference, the generic declared type it instantiates (Go: Target())
 }
 
 const ArrayTypeData = struct {
@@ -699,6 +701,7 @@ const TypeStore = struct {
             .params = p_span,
             .return_type = return_type,
             .this_type = TYPE_ID_NONE,
+            .is_method = false,
         })
         return id
     }
@@ -734,6 +737,7 @@ const TypeStore = struct {
             .call_sigs = cs_span,
             .construct_sigs = ks_span,
             .index_infos = ii_span,
+            .reference_target = TYPE_ID_NONE,
         })
         return self.alloc_header(a, tf.TYPE_FLAGS_OBJECT, obj_flags, TYPE_KIND_OBJECT, idx)
     }
@@ -1176,7 +1180,7 @@ fn new_type_store(a: Allocator) TypeStore {
     // Slot 0 is sentinel TYPE_ID_NONE / SIGNATURE_ID_NONE
     a.push(&ts.headers, TypeHeader{ .flags = tf.TYPE_FLAGS_NONE, .object_flags = tf.OBJECT_FLAGS_NONE, .kind = TYPE_KIND_INTRINSIC, .data_idx = 0, .alias = 0 })
     a.push(&ts.aliases, AliasData{ .name = "", .type_args = empty_span(), .is_origin = false })
-    a.push(&ts.signatures, SignatureData{ .kind = tf.SIGNATURE_KIND_CALL, .type_params = empty_span(), .params = empty_span(), .return_type = TYPE_ID_NONE, .this_type = TYPE_ID_NONE })
+    a.push(&ts.signatures, SignatureData{ .kind = tf.SIGNATURE_KIND_CALL, .type_params = empty_span(), .params = empty_span(), .return_type = TYPE_ID_NONE, .this_type = TYPE_ID_NONE, .is_method = false })
 
     ts.any_type = ts.new_intrinsic(a, tf.TYPE_FLAGS_ANY, "any", false)
     ts.error_type = ts.new_intrinsic(a, tf.TYPE_FLAGS_ANY, "error", true)
@@ -1343,10 +1347,15 @@ fn write_signature(a: Allocator, ts: TypeStore, sig_id: SignatureId, arrow_style
         a.push(&out, '>')
     }
     a.push(&out, '(')
+    // The this parameter first (this: Counter, x: number).
+    if (sig.this_type != TYPE_ID_NONE) {
+        a.append_str(&out, "this: ")
+        write_type_in(a, ts, sig.this_type, infer, &out)
+    }
     const params = ts.params_of(sig.params)
     var i: i64 = 0
     while (i < @len(params)) {
-        if (i > 0) {
+        if (i > 0 or sig.this_type != TYPE_ID_NONE) {
             a.append_str(&out, ", ")
         }
         const p = params[i]

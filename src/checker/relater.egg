@@ -999,7 +999,9 @@ const Relater = struct {
             if (s_type != types.TYPE_ID_NONE and t_type != types.TYPE_ID_NONE) {
                 const contra = self.is_type_related_to(a, ts, t_type, s_type, rel)
                 if (!contra) {
-                    if (self.opts.strict_function_types) {
+                    // A method's parameters are bivariant (strictVariance
+                    // leaves out method signatures).
+                    if (self.opts.strict_function_types and !ts.signature(t_id).is_method) {
                         ok = false
                         break
                     }

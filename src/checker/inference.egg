@@ -143,7 +143,7 @@ fn infer_from_types(inout c: ck.Checker, a: Allocator, inout ctx: InferenceConte
         const so = c.ts.objects[c.ts.data_idx(source)]
         const to = c.ts.objects[c.ts.data_idx(target)]
         const both_refs = tf.object_flags_has(c.ts.object_flags(source), tf.OBJECT_FLAGS_REFERENCE) and tf.object_flags_has(c.ts.object_flags(target), tf.OBJECT_FLAGS_REFERENCE)
-        if (both_refs and @len(so.name) != 0 and so.name == to.name and so.type_args.len == to.type_args.len and so.type_args.len > 0) {
+        if (both_refs and c.reference_target_of(source) == c.reference_target_of(target) and so.type_args.len == to.type_args.len and so.type_args.len > 0) {
             var sargs: Buf(types.TypeId) = .empty
             defer a.free(sargs)
             var targs: Buf(types.TypeId) = .empty
