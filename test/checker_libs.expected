@@ -103,3 +103,7 @@ file /thisparam2/a.ts
   semantic TS2322 /thisparam2/a.ts(709,717): Type 'string' is not assignable to type '"a"'.
   semantic TS2322 /thisparam2/a.ts(857,863): Type 'number' is not assignable to type 'string'.
   semantic TS2322 /thisparam2/a.ts(945,947): Type '(this: Counter, x: number) => void' is not assignable to type 'null'.
+=== /variance/tsconfig.json
+file /variance/a.ts
+  semantic TS2322 /variance/a.ts(399,401): Type 'string' is not assignable to type '"a"'.
+  semantic TS2345 /variance/a.ts(418,420): Argument of type 'Both<"a">' is not assignable to parameter of type 'Both<string>'.

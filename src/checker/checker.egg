@@ -77,6 +77,15 @@ const TypeBinding = struct {
     placeholder: types.TypeId // what a type alias's references to itself are while it is resolved
 }
 
+const VARIANCE_COVARIANT: i64 = 1
+const VARIANCE_CONTRAVARIANT: i64 = 2
+
+const VarianceEntry = struct {
+    decl: types.TypeId
+    tp: types.TypeId
+    flags: i64 // VARIANCE_* bits of the positions tp occurs at
+}
+
 // An object instantiation being made: source instantiated with
 // instantiation_pool[start..] (tps_len type parameters, then targs_len
 // type arguments).
@@ -247,6 +256,7 @@ const Checker = struct {
     inferred_returns: Buf(types.TypeId)
     instantiation_depth: i64
     alias_refs: Buf(AliasRef)
+    variances: Buf(VarianceEntry) // measured variances of declared types' type parameters
     alias_ref_nodes: Buf(ast.NodeId)
     alias_expansion_depth: i64 // the depth of the placeholders being made (AliasRef.depth)
     alias_expansion_budget: i64 // the non-uniform expansions left in resolve_alias_refs
@@ -276,6 +286,7 @@ const Checker = struct {
         a.free(self.flow_loop_types)
         a.free(self.tp_pool)
         a.free(self.alias_refs)
+        a.free(self.variances)
         a.free(self.alias_ref_nodes)
         a.free(self.instantiations)
         a.free(self.instantiation_pool)
@@ -939,6 +950,113 @@ const Checker = struct {
         // A reference instantiated again instantiates the same declared type.
         self.ts.objects[self.ts.data_idx(shell)].reference_target = self.ts.objects[self.ts.data_idx(id)].reference_target
         return shell
+    }
+
+    // Whether the type parameter tp of the declared type decl is used only
+    // contravariantly, as a parameter of its non-method function types
+    // (getVariances, measured here from the members' positions).
+    fn is_contravariant_type_parameter(inout self: Checker, a: Allocator, decl: types.TypeId, tp: types.TypeId) bool {
+        for (self.variances[0..]) |v| {
+            if (v.decl == decl and v.tp == tp) {
+                return v.flags == VARIANCE_CONTRAVARIANT
+            }
+        }
+        var flags: i64 = 0
+        self.collect_variance(a, decl, tp, VARIANCE_COVARIANT, 0, true, &flags)
+        a.push(&self.variances, VarianceEntry{ .decl = decl, .tp = tp, .flags = flags })
+        return flags == VARIANCE_CONTRAVARIANT
+    }
+
+    // Adds to flags the polarities at which tp occurs in t (polarity is
+    // VARIANCE_COVARIANT or VARIANCE_CONTRAVARIANT; both for a bivariant
+    // method parameter).
+    fn collect_variance(inout self: Checker, a: Allocator, t: types.TypeId, tp: types.TypeId, polarity: i64, depth: i64, is_decl: bool, inout flags: i64) void {
+        if (t == types.TYPE_ID_NONE or depth > 10) {
+            return
+        }
+        if (t == tp) {
+            flags = flags | polarity
+            return
+        }
+        const one = [_]types.TypeId{ tp }
+        if (!is_decl and !self.could_contain_type_parameters(t, one[0..], 0)) {
+            return
+        }
+        switch (self.ts.kind(t)) {
+            types.TYPE_KIND_UNION, types.TYPE_KIND_INTERSECTION => {
+                const ms = self.type_members_copy(a, t)
+                defer a.free(ms)
+                for (ms[0..]) |m| {
+                    self.collect_variance(a, m, tp, polarity, depth + 1, false, &flags)
+                }
+            }
+            types.TYPE_KIND_ARRAY => {
+                self.collect_variance(a, self.ts.arrays[self.ts.data_idx(t)].element_type, tp, polarity, depth + 1, false, &flags)
+            }
+            types.TYPE_KIND_TUPLE => {
+                var es: Buf(types.TypeId) = .empty
+                defer a.free(es)
+                for (self.ts.type_ids_of(self.ts.tuples[self.ts.data_idx(t)].element_types)) |e| {
+                    a.push(&es, e)
+                }
+                for (es[0..]) |e| {
+                    self.collect_variance(a, e, tp, polarity, depth + 1, false, &flags)
+                }
+            }
+            types.TYPE_KIND_OBJECT => {
+                const obj = self.ts.objects[self.ts.data_idx(t)]
+                // Another reference: its type arguments, taken as covariant.
+                if (!is_decl and @len(obj.name) != 0) {
+                    var targs: Buf(types.TypeId) = .empty
+                    defer a.free(targs)
+                    for (self.ts.type_ids_of(obj.type_args)) |x| {
+                        a.push(&targs, x)
+                    }
+                    for (targs[0..]) |x| {
+                        self.collect_variance(a, x, tp, polarity, depth + 1, false, &flags)
+                    }
+                    return
+                }
+                var pts: Buf(types.TypeId) = .empty
+                defer a.free(pts)
+                for (self.ts.props_of(obj.props)) |p| {
+                    a.push(&pts, p.type_id)
+                }
+                for (self.ts.index_infos_of(obj.index_infos)) |ii| {
+                    a.push(&pts, ii.value_type)
+                }
+                for (pts[0..]) |pt| {
+                    self.collect_variance(a, pt, tp, polarity, depth + 1, false, &flags)
+                }
+                var sigs: Buf(types.SignatureId) = .empty
+                defer a.free(sigs)
+                for (self.ts.sig_ids_of(obj.call_sigs)) |sg| {
+                    a.push(&sigs, sg)
+                }
+                for (self.ts.sig_ids_of(obj.construct_sigs)) |sg| {
+                    a.push(&sigs, sg)
+                }
+                const flipped = if (polarity == VARIANCE_COVARIANT) VARIANCE_CONTRAVARIANT else if (polarity == VARIANCE_CONTRAVARIANT) VARIANCE_COVARIANT else polarity
+                for (sigs[0..]) |sg| {
+                    const sig = self.ts.signature(sg)
+                    const param_polarity = if (sig.is_method) VARIANCE_COVARIANT | VARIANCE_CONTRAVARIANT else flipped
+                    var ps: Buf(types.TypeId) = .empty
+                    defer a.free(ps)
+                    for (self.ts.params_of(sig.params)) |p| {
+                        a.push(&ps, p.type_id)
+                    }
+                    for (ps[0..]) |p| {
+                        self.collect_variance(a, p, tp, param_polarity, depth + 1, false, &flags)
+                    }
+                    self.collect_variance(a, sig.this_type, tp, param_polarity, depth + 1, false, &flags)
+                    self.collect_variance(a, sig.return_type, tp, polarity, depth + 1, false, &flags)
+                }
+            }
+            else => {
+                // Conditional, mapped, index and indexed access types: both.
+                flags = flags | VARIANCE_COVARIANT | VARIANCE_CONTRAVARIANT
+            }
+        }
     }
 
     // The generic declared type a reference instantiates, or t itself.
@@ -6250,6 +6368,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .inferred_returns = .empty,
         .instantiation_depth = 0,
         .alias_refs = .empty,
+        .variances = .empty,
         .alias_ref_nodes = .empty,
         .alias_expansion_depth = 0,
         .alias_expansion_budget = 0,
@@ -6346,6 +6465,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
     a.free(c.flow_loop_types)
     a.free(c.tp_pool)
     a.free(c.alias_refs)
+    a.free(c.variances)
     a.free(c.alias_ref_nodes)
     a.free(c.instantiations)
     a.free(c.instantiation_pool)

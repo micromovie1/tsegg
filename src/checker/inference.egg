@@ -154,9 +154,18 @@ fn infer_from_types(inout c: ck.Checker, a: Allocator, inout ctx: InferenceConte
             for (c.ts.type_ids_of(to.type_args)) |t| {
                 a.push(&targs, t)
             }
+            // A type parameter used only contravariantly is inferred so
+            // (inferFromTypeArguments with the declared type's variances).
+            const decl = c.reference_target_of(target)
+            var dtps: Buf(types.TypeId) = .empty
+            defer a.free(dtps)
+            for (c.ts.type_ids_of(c.ts.objects[c.ts.data_idx(decl)].type_params)) |tp| {
+                a.push(&dtps, tp)
+            }
             var i: i64 = 0
             while (i < @len(sargs)) {
-                infer_from_types(&c, a, &ctx, sargs[i], targs[i], original_target, contravariant, depth + 1)
+                const contra = i < @len(dtps) and c.is_contravariant_type_parameter(a, decl, dtps[i])
+                infer_from_types(&c, a, &ctx, sargs[i], targs[i], original_target, contravariant != contra, depth + 1)
                 i = i + 1
             }
             return
