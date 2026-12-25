@@ -141,3 +141,7 @@ file /thistypes2/a.ts
   semantic TS2540 /thistypes2/a.ts(646,647): Cannot assign to 'n' because it is a read-only property.
 === /thistypes3/tsconfig.json
 file /thistypes3/a.ts
+=== /thistypes4/tsconfig.json
+file /thistypes4/a.ts
+  semantic TS2322 /thistypes4/a.ts(106,109): Type 'IC2 & IN2' is not assignable to type '{ next: { self: IC2 & IN2; }; n: number; }'.
+  semantic TS2322 /thistypes4/a.ts(438,441): Type 'this' is not assignable to type 'number'.

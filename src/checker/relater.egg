@@ -55,14 +55,45 @@ const Relater = struct {
         self.cache = .empty
     }
 
-    // Whether x and y already stand for each other.
+    // Whether x and y already stand for each other, through chained pairs
+    // (a cycle of three interfaces).
     fn paired(self: Relater, x: types.TypeId, y: types.TypeId) bool {
-        const mx = self.map_type_param(x)
-        const my = self.map_type_param(y)
+        var mx = x
+        var my = y
+        var n: i64 = 0
+        while (n <= @len(self.tp_src)) {
+            if (mx == my or mx == y or my == x) {
+                return true
+            }
+            const nx = self.map_type_param(mx)
+            const ny = self.map_type_param(my)
+            if (nx == mx and ny == my) {
+                break
+            }
+            mx = nx
+            my = ny
+            n = n + 1
+        }
         return mx == my or mx == y or my == x
     }
 
+    // What id stands for: followed through chained pairs (A's this for B's,
+    // B's for C's), each pair once at most.
     fn map_type_param(self: Relater, id: types.TypeId) types.TypeId {
+        var cur = id
+        var steps: i64 = 0
+        while (steps < @len(self.tp_src)) {
+            const next = self.map_type_param_once(cur)
+            if (next == cur or next == id) {
+                return next
+            }
+            cur = next
+            steps = steps + 1
+        }
+        return cur
+    }
+
+    fn map_type_param_once(self: Relater, id: types.TypeId) types.TypeId {
         var i: i64 = @len(self.tp_src) - 1
         while (i >= 0) {
             if (self.tp_src[i] == id) {
@@ -746,12 +777,14 @@ const Relater = struct {
 
         // Both sides' this types are the source (Go relates the target
         // instantiated with the source as its this argument).
+        // Rebound for each comparison (a nested plain IC inside IC & IN is
+        // IC); is_active stops cycles before this.
         const saved_len = @len(self.tp_src)
-        if (so.this_param != types.TYPE_ID_NONE and self.map_type_param(so.this_param) == so.this_param) {
+        if (so.this_param != types.TYPE_ID_NONE) {
             a.push(&self.tp_src, so.this_param)
             a.push(&self.tp_dst, source)
         }
-        if (to.this_param != types.TYPE_ID_NONE and to.this_param != so.this_param and self.map_type_param(to.this_param) == to.this_param) {
+        if (to.this_param != types.TYPE_ID_NONE and to.this_param != so.this_param) {
             a.push(&self.tp_src, to.this_param)
             a.push(&self.tp_dst, source)
         }
@@ -825,13 +858,13 @@ const Relater = struct {
         for (members) |m| {
             if (ts.kind(m) == types.TYPE_KIND_OBJECT) {
                 const mthis = ts.objects[ts.data_idx(m)].this_param
-                if (mthis != types.TYPE_ID_NONE and self.map_type_param(mthis) == mthis) {
+                if (mthis != types.TYPE_ID_NONE) {
                     a.push(&self.tp_src, mthis)
                     a.push(&self.tp_dst, source)
                 }
             }
         }
-        if (to.this_param != types.TYPE_ID_NONE and self.map_type_param(to.this_param) == to.this_param) {
+        if (to.this_param != types.TYPE_ID_NONE) {
             a.push(&self.tp_src, to.this_param)
             a.push(&self.tp_dst, source)
         }
