@@ -55,7 +55,45 @@ const Relater = struct {
         self.cache = .empty
     }
 
+    // Whether x and y already stand for each other, through chained pairs
+    // (a cycle of three interfaces).
+    fn paired(self: Relater, x: types.TypeId, y: types.TypeId) bool {
+        var mx = x
+        var my = y
+        var n: i64 = 0
+        while (n <= @len(self.tp_src)) {
+            if (mx == my or mx == y or my == x) {
+                return true
+            }
+            const nx = self.map_type_param(mx)
+            const ny = self.map_type_param(my)
+            if (nx == mx and ny == my) {
+                break
+            }
+            mx = nx
+            my = ny
+            n = n + 1
+        }
+        return mx == my or mx == y or my == x
+    }
+
+    // What id stands for: followed through chained pairs (A's this for B's,
+    // B's for C's), each pair once at most.
     fn map_type_param(self: Relater, id: types.TypeId) types.TypeId {
+        var cur = id
+        var steps: i64 = 0
+        while (steps < @len(self.tp_src)) {
+            const next = self.map_type_param_once(cur)
+            if (next == cur or next == id) {
+                return next
+            }
+            cur = next
+            steps = steps + 1
+        }
+        return cur
+    }
+
+    fn map_type_param_once(self: Relater, id: types.TypeId) types.TypeId {
         var i: i64 = @len(self.tp_src) - 1
         while (i >= 0) {
             if (self.tp_src[i] == id) {
@@ -270,7 +308,21 @@ const Relater = struct {
                 }
             }
             types.TYPE_KIND_OBJECT => {
+                // Their this types stand for each other.
+                const saved_len = @len(self.tp_src)
+                const sthis = ts.objects[ts.data_idx(source)].this_param
+                const tthis = ts.objects[ts.data_idx(target)].this_param
+                // Not again when an outer comparison paired them, either way
+                // (A { next: B } against B { next: A }).
+                if (sthis != types.TYPE_ID_NONE and tthis != types.TYPE_ID_NONE and sthis != tthis and !self.paired(sthis, tthis)) {
+                    a.push(&self.tp_src, sthis)
+                    a.push(&self.tp_dst, tthis)
+                }
                 res = self.is_object_identical_to(a, ts, source, target)
+                while (@len(self.tp_src) > saved_len) {
+                    _ = a.pop(&self.tp_src)
+                    _ = a.pop(&self.tp_dst)
+                }
             }
             // Deferred types, made again for each declaration that writes
             // them, are identical when their parts are.
@@ -530,7 +582,7 @@ const Relater = struct {
             }
             // Structural check of merged intersection properties/signatures against an object target
             if (ts.kind(target) == types.TYPE_KIND_OBJECT) {
-                return self.is_intersection_related_to_object(a, ts, members, target, rel)
+                return self.is_intersection_related_to_object(a, ts, members, target, rel, source)
             }
             return false
         }
@@ -723,10 +775,28 @@ const Relater = struct {
         const si = ts.index_infos_of(so.index_infos)
         const ti = ts.index_infos_of(to.index_infos)
 
-        return self.check_structural_members(a, ts, ts.object_flags(source), sp, sc, sk, si, tp, tc, tk, ti, rel)
+        // Both sides' this types are the source (Go relates the target
+        // instantiated with the source as its this argument).
+        // Rebound for each comparison (a nested plain IC inside IC & IN is
+        // IC); is_active stops cycles before this.
+        const saved_len = @len(self.tp_src)
+        if (so.this_param != types.TYPE_ID_NONE) {
+            a.push(&self.tp_src, so.this_param)
+            a.push(&self.tp_dst, source)
+        }
+        if (to.this_param != types.TYPE_ID_NONE and to.this_param != so.this_param) {
+            a.push(&self.tp_src, to.this_param)
+            a.push(&self.tp_dst, source)
+        }
+        const res = self.check_structural_members(a, ts, ts.object_flags(source), sp, sc, sk, si, tp, tc, tk, ti, rel)
+        while (@len(self.tp_src) > saved_len) {
+            _ = a.pop(&self.tp_src)
+            _ = a.pop(&self.tp_dst)
+        }
+        return res
     }
 
-    fn is_intersection_related_to_object(inout self: Relater, a: Allocator, ts: types.TypeStore, members: []types.TypeId, target: types.TypeId, rel: RelationKind) bool {
+    fn is_intersection_related_to_object(inout self: Relater, a: Allocator, ts: types.TypeStore, members: []types.TypeId, target: types.TypeId, rel: RelationKind, source: types.TypeId) bool {
         var merged_props: Buf(types.PropertyInfo) = .empty
         defer a.free(merged_props)
         var merged_call: Buf(types.SignatureId) = .empty
@@ -783,7 +853,22 @@ const Relater = struct {
 
         const to = ts.objects[ts.data_idx(target)]
         const src_flags = if (all_anonymous) tf.OBJECT_FLAGS_ANONYMOUS else tf.OBJECT_FLAGS_INTERFACE
-        return self.check_structural_members(
+        // Each member's this type, and the target's, is the intersection.
+        const saved_len = @len(self.tp_src)
+        for (members) |m| {
+            if (ts.kind(m) == types.TYPE_KIND_OBJECT) {
+                const mthis = ts.objects[ts.data_idx(m)].this_param
+                if (mthis != types.TYPE_ID_NONE) {
+                    a.push(&self.tp_src, mthis)
+                    a.push(&self.tp_dst, source)
+                }
+            }
+        }
+        if (to.this_param != types.TYPE_ID_NONE) {
+            a.push(&self.tp_src, to.this_param)
+            a.push(&self.tp_dst, source)
+        }
+        const res = self.check_structural_members(
             a,
             ts,
             src_flags,
@@ -797,6 +882,11 @@ const Relater = struct {
             ts.index_infos_of(to.index_infos),
             rel,
         )
+        while (@len(self.tp_src) > saved_len) {
+            _ = a.pop(&self.tp_src)
+            _ = a.pop(&self.tp_dst)
+        }
+        return res
     }
 
     fn check_structural_members(

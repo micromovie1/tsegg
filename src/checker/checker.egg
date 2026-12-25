@@ -224,6 +224,8 @@ const Checker = struct {
     scope_depth: i64
     current_return_type: types.TypeId
     current_this_type: types.TypeId
+    current_this_param: types.TypeId // the this type `this` type nodes resolve to, while members are made
+    this_param_used: bool // whether a `this` type node was resolved to it
 
     // The binder's symbols and control flow graph, and name resolution over them.
     symbols: sym.SymbolStore
@@ -770,12 +772,25 @@ const Checker = struct {
                 for (self.ts.index_infos_of(obj.index_infos)) |ii| {
                     a.push(&indexes, ii)
                 }
+                const saved_this_param = self.current_this_param
+                const saved_this_used = self.this_param_used
+                var wthis = self.ts.objects[self.ts.data_idx(w.obj)].this_param
+                if (wthis == types.TYPE_ID_NONE) {
+                    wthis = self.ts.new_type_parameter(a, "this", types.TYPE_ID_NONE, types.TYPE_ID_NONE)
+                }
+                self.current_this_param = wthis
+                self.this_param_used = false
                 bk = 0
                 while (bk < w.bases_len) {
                     const base_t = self.placeholder_replacement(self.waiter_bases[w.bases_start + bk])
                     self.collect_base_members(a, base_t, &props, &calls, &ctors, &indexes)
                     bk = bk + 1
                 }
+                if (self.ts.objects[self.ts.data_idx(w.obj)].this_param == types.TYPE_ID_NONE) {
+                    self.finish_this_param(a, w.obj, wthis)
+                }
+                self.current_this_param = saved_this_param
+                self.this_param_used = saved_this_used
                 const di = self.ts.data_idx(w.obj)
                 self.ts.objects[di].props = self.ts.push_props(a, props[0..])
                 self.ts.objects[di].call_sigs = self.ts.push_sig_ids(a, calls[0..])
@@ -1251,8 +1266,47 @@ const Checker = struct {
         if (as_reference) {
             self.ts.objects[self.ts.data_idx(shell)].reference_target = id
         }
-        self.fill_instantiated_object(a, id, shell, tps, targs)
+        self.fill_with_own_this(a, id, shell, tps, targs)
         return shell
+    }
+
+    // Fills shell with id's members instantiated; a copy whose arguments
+    // name its type's this type has a this type of its own (Box<this> is a
+    // Box whose self is not the outer this), constrained to the copy.
+    fn fill_with_own_this(inout self: Checker, a: Allocator, id: types.TypeId, shell: types.TypeId, tps: []types.TypeId, targs: []types.TypeId) void {
+        const src_this = self.ts.objects[self.ts.data_idx(id)].this_param
+        // Only when the arguments name that this type (Box<this> in Box):
+        // otherwise the copy shares it, as copies are deduplicated by it.
+        var names_this = false
+        if (src_this != types.TYPE_ID_NONE) {
+            const one = [_]types.TypeId{ src_this }
+            for (targs) |t| {
+                if (self.could_contain_type_parameters(t, one[0..], 0)) {
+                    names_this = true
+                }
+            }
+        }
+        if (!names_this) {
+            self.fill_instantiated_object(a, id, shell, tps, targs)
+            return
+        }
+        const own = self.ts.new_type_parameter(a, "this", shell, types.TYPE_ID_NONE)
+        self.ts.objects[self.ts.data_idx(shell)].this_param = own
+        var mtps: Buf(types.TypeId) = .empty
+        defer a.free(mtps)
+        var mtargs: Buf(types.TypeId) = .empty
+        defer a.free(mtargs)
+        var mk: i64 = 0
+        while (mk < @len(tps)) {
+            if (tps[mk] != src_this) {
+                a.push(&mtps, tps[mk])
+                a.push(&mtargs, if (mk < @len(targs)) targs[mk] else types.TYPE_ID_NONE)
+            }
+            mk = mk + 1
+        }
+        a.push(&mtps, src_this)
+        a.push(&mtargs, own)
+        self.fill_instantiated_object(a, id, shell, mtps[0..], mtargs[0..])
     }
 
     // An object type like id's without members yet, so that a recursive
@@ -1272,6 +1326,7 @@ const Checker = struct {
         )
         // A reference instantiated again instantiates the same declared type.
         self.ts.objects[self.ts.data_idx(shell)].reference_target = self.ts.objects[self.ts.data_idx(id)].reference_target
+        self.ts.objects[self.ts.data_idx(shell)].this_param = self.ts.objects[self.ts.data_idx(id)].this_param
         return shell
     }
 
@@ -1453,12 +1508,63 @@ const Checker = struct {
         self.ts.mark_filled(a, shell)
     }
 
-    fn instantiate_signature(inout self: Checker, a: Allocator, sig_id: types.SignatureId, tps: []types.TypeId, targs: []types.TypeId) types.SignatureId {
+    fn instantiate_signature(inout self: Checker, a: Allocator, sig_id: types.SignatureId, tps_in: []types.TypeId, targs_in: []types.TypeId) types.SignatureId {
         const sig = self.ts.signature(sig_id)
         var own_tps: Buf(types.TypeId) = .empty
         defer a.free(own_tps)
         for (self.ts.type_ids_of(sig.type_params)) |tp| {
             a.push(&own_tps, tp)
+        }
+        // Its own type parameters whose constraints or defaults the mapper
+        // reaches are fresh ones, with those instantiated (T extends this).
+        var tps: Buf(types.TypeId) = .empty
+        defer a.free(tps)
+        var targs: Buf(types.TypeId) = .empty
+        defer a.free(targs)
+        for (tps_in) |t| {
+            a.push(&tps, t)
+        }
+        for (targs_in) |t| {
+            a.push(&targs, t)
+        }
+        // Only for a this type: other type parameters keep their identity,
+        // which the placeholders' copies are deduplicated by.
+        var this_tps: Buf(types.TypeId) = .empty
+        defer a.free(this_tps)
+        for (tps_in) |t| {
+            if (self.ts.kind(t) == types.TYPE_KIND_TYPE_PARAMETER and self.ts.type_params[self.ts.data_idx(t)].name == "this") {
+                a.push(&this_tps, t)
+            }
+        }
+        var reaches = false
+        if (@len(this_tps) > 0) {
+            for (own_tps[0..]) |tp| {
+                const tpd = self.ts.type_params[self.ts.data_idx(tp)]
+                if (self.could_contain_type_parameters(tpd.constraint, this_tps[0..], 0) or self.could_contain_type_parameters(tpd.default_type, this_tps[0..], 0)) {
+                    reaches = true
+                }
+            }
+        }
+        if (reaches) {
+            var fresh: Buf(types.TypeId) = .empty
+            defer a.free(fresh)
+            for (own_tps[0..]) |tp| {
+                const tpd = self.ts.type_params[self.ts.data_idx(tp)]
+                const nt = self.ts.new_type_parameter(a, tpd.name, types.TYPE_ID_NONE, types.TYPE_ID_NONE)
+                a.push(&fresh, nt)
+                a.push(&tps, tp)
+                a.push(&targs, nt)
+            }
+            var k: i64 = 0
+            while (k < @len(own_tps)) {
+                const tpd = self.ts.type_params[self.ts.data_idx(own_tps[k])]
+                const ni = self.ts.data_idx(fresh[k])
+                self.ts.type_params[ni].constraint = self.instantiate_type(a, tpd.constraint, tps[0..], targs[0..])
+                self.ts.type_params[ni].default_type = self.instantiate_type(a, tpd.default_type, tps[0..], targs[0..])
+                self.ts.mark_filled(a, fresh[k])
+                own_tps[k] = fresh[k]
+                k = k + 1
+            }
         }
         var params: Buf(types.SignatureParam) = .empty
         defer a.free(params)
@@ -1467,12 +1573,12 @@ const Checker = struct {
         }
         var i: i64 = 0
         while (i < @len(params)) {
-            params[i].type_id = self.instantiate_type(a, params[i].type_id, tps, targs)
+            params[i].type_id = self.instantiate_type(a, params[i].type_id, tps[0..], targs[0..])
             i = i + 1
         }
-        const ret = self.instantiate_type(a, sig.return_type, tps, targs)
+        const ret = self.instantiate_type(a, sig.return_type, tps[0..], targs[0..])
         const inst = self.ts.new_signature(a, sig.kind, own_tps[0..], params[0..], ret)
-        self.ts.signatures[@as(i64, @as(u32, inst))].this_type = self.instantiate_type(a, sig.this_type, tps, targs)
+        self.ts.signatures[@as(i64, @as(u32, inst))].this_type = self.instantiate_type(a, sig.this_type, tps[0..], targs[0..])
         self.ts.signatures[@as(i64, @as(u32, inst))].is_method = sig.is_method
         return inst
     }
@@ -1576,6 +1682,11 @@ const Checker = struct {
 
     fn signature_could_contain_type_parameters(self: Checker, sig_id: types.SignatureId, tps: []types.TypeId, depth: i64) bool {
         const sig = self.ts.signature(sig_id)
+        for (self.ts.type_ids_of(sig.type_params)) |tp| {
+            if (self.could_contain_type_parameters(self.ts.type_params[self.ts.data_idx(tp)].constraint, tps, depth)) {
+                return true
+            }
+        }
         if (self.could_contain_type_parameters(sig.this_type, tps, depth)) {
             return true
         }
@@ -1779,7 +1890,7 @@ const Checker = struct {
                 }
                 const result = self.instantiate_alias(a, id, shell, tps, targs)
                 const start = self.push_instantiation(a, id, tps, targs, result)
-                self.fill_instantiated_object(a, id, shell, tps, targs)
+                self.fill_with_own_this(a, id, shell, tps, targs)
                 self.pop_instantiation(a, start)
                 return result
             }
@@ -2096,7 +2207,8 @@ const Checker = struct {
                 ii_idx = rel.find_index_info(self.ts, iis, tf.TYPE_FLAGS_STRING)
             }
             if (ii_idx >= 0) {
-                return iis[ii_idx].value_type
+                const iv = iis[ii_idx].value_type
+                return self.with_receiver(a, object_type, iv, object_type)
             }
         }
         if (tf.type_flags_has(self.ts.flags(object_type), tf.TYPE_FLAGS_ANY)) {
@@ -3169,7 +3281,37 @@ const Checker = struct {
             return
         }
         const bo = self.ts.objects[self.ts.data_idx(base_t)]
+        // The base's this type is the derived one's (getBaseTypes with the
+        // derived type as this argument).
+        const bthis = bo.this_param
+        const dthis = self.current_this_param
+        const map_this = bthis != types.TYPE_ID_NONE and dthis != types.TYPE_ID_NONE and bthis != dthis
+        if (bthis != types.TYPE_ID_NONE) {
+            self.this_param_used = true
+        }
+        const from1 = [_]types.TypeId{ bthis }
+        const to1 = [_]types.TypeId{ dthis }
+        var bprops: Buf(types.PropertyInfo) = .empty
+        defer a.free(bprops)
         for (self.ts.props_of(bo.props)) |bp| {
+            a.push(&bprops, bp)
+        }
+        var bcalls: Buf(types.SignatureId) = .empty
+        defer a.free(bcalls)
+        for (self.ts.sig_ids_of(bo.call_sigs)) |sig| {
+            a.push(&bcalls, sig)
+        }
+        var bctors: Buf(types.SignatureId) = .empty
+        defer a.free(bctors)
+        for (self.ts.sig_ids_of(bo.construct_sigs)) |sig| {
+            a.push(&bctors, sig)
+        }
+        var bindexes: Buf(types.IndexInfo) = .empty
+        defer a.free(bindexes)
+        for (self.ts.index_infos_of(bo.index_infos)) |ii| {
+            a.push(&bindexes, ii)
+        }
+        for (bprops[0..]) |bp| {
             var seen = false
             for (props) |p| {
                 if (p.name == bp.name) {
@@ -3177,17 +3319,25 @@ const Checker = struct {
                 }
             }
             if (!seen) {
-                a.push(&props, bp)
+                var q = bp
+                if (map_this) {
+                    q.type_id = self.instantiate_type(a, bp.type_id, from1[0..], to1[0..])
+                }
+                a.push(&props, q)
             }
         }
-        for (self.ts.sig_ids_of(bo.call_sigs)) |sig| {
-            a.push(&calls, sig)
+        for (bcalls[0..]) |sig| {
+            a.push(&calls, if (map_this) self.instantiate_signature(a, sig, from1[0..], to1[0..]) else sig)
         }
-        for (self.ts.sig_ids_of(bo.construct_sigs)) |sig| {
-            a.push(&ctors, sig)
+        for (bctors[0..]) |sig| {
+            a.push(&ctors, if (map_this) self.instantiate_signature(a, sig, from1[0..], to1[0..]) else sig)
         }
-        for (self.ts.index_infos_of(bo.index_infos)) |ii| {
-            a.push(&indexes, ii)
+        for (bindexes[0..]) |ii| {
+            var q = ii
+            if (map_this) {
+                q.value_type = self.instantiate_type(a, ii.value_type, from1[0..], to1[0..])
+            }
+            a.push(&indexes, q)
         }
     }
 
@@ -3381,6 +3531,12 @@ const Checker = struct {
         defer a.free(decls)
         const id = f.interface_declaration(decls[0])
         const name = f.identifier(id.name).text
+        // Its this type, kept when a member or base uses one.
+        const saved_this_param = self.current_this_param
+        const saved_this_used = self.this_param_used
+        const this_tp = self.ts.new_type_parameter(a, "this", types.TYPE_ID_NONE, types.TYPE_ID_NONE)
+        self.current_this_param = this_tp
+        self.this_param_used = false
         self.push_scope()
         // The type parameters of every declaration, the first declaration's
         // then those a later one adds (appendLocalTypeParametersOfClassOr-
@@ -3604,7 +3760,7 @@ const Checker = struct {
             a.push(&self.last_pending_bases, b)
         }
 
-        return self.ts.new_object_type(
+        const obj_t = self.ts.new_object_type(
             a,
             tf.OBJECT_FLAGS_INTERFACE,
             name,
@@ -3615,6 +3771,21 @@ const Checker = struct {
             ctor_sigs[0..],
             index_infos[0..],
         )
+        self.finish_this_param(a, obj_t, this_tp)
+        self.current_this_param = saved_this_param
+        self.this_param_used = saved_this_used
+        return obj_t
+    }
+
+    // Keeps this_tp as the this type of obj_t when something used it: its
+    // constraint is obj_t.
+    fn finish_this_param(inout self: Checker, a: Allocator, obj_t: types.TypeId, this_tp: types.TypeId) void {
+        if (!self.this_param_used) {
+            return
+        }
+        self.ts.objects[self.ts.data_idx(obj_t)].this_param = this_tp
+        self.ts.type_params[self.ts.data_idx(this_tp)].constraint = obj_t
+        self.ts.mark_filled(a, this_tp)
     }
 
     fn bind_class_declaration(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId, decl_depth: i64) types.TypeId {
@@ -3624,6 +3795,11 @@ const Checker = struct {
         }
         // An anonymous `export default class` has the symbol name default.
         const name = if (cd.name == ast.NODE_ID_NONE) "default" else f.identifier(cd.name).text
+        const saved_this_param = self.current_this_param
+        const saved_this_used = self.this_param_used
+        const this_tp = self.ts.new_type_parameter(a, "this", types.TYPE_ID_NONE, types.TYPE_ID_NONE)
+        self.current_this_param = this_tp
+        self.this_param_used = false
         self.push_scope()
         var cls_tps: Buf(types.TypeId) = .empty
         defer a.free(cls_tps)
@@ -3646,10 +3822,25 @@ const Checker = struct {
                         const base_t = self.lookup_type(a, f, f.identifier(ewta.expression).text)
                         if (base_t != types.TYPE_ID_NONE and self.ts.kind(base_t) == types.TYPE_KIND_OBJECT) {
                             const bo = self.ts.objects[self.ts.data_idx(base_t)]
-                            const bp = self.ts.props_of(bo.props)
+                            var bp: Buf(types.PropertyInfo) = .empty
+                            defer a.free(bp)
+                            for (self.ts.props_of(bo.props)) |p| {
+                                a.push(&bp, p)
+                            }
+                            // The base's this type is this class's.
+                            const bthis = bo.this_param
+                            if (bthis != types.TYPE_ID_NONE) {
+                                self.this_param_used = true
+                            }
+                            const from1 = [_]types.TypeId{ bthis }
+                            const to1 = [_]types.TypeId{ this_tp }
                             var k: i64 = 0
                             while (k < @len(bp)) {
-                                a.push(&props, bp[k])
+                                var q = bp[k]
+                                if (bthis != types.TYPE_ID_NONE) {
+                                    q.type_id = self.instantiate_type(a, q.type_id, from1[0..], to1[0..])
+                                }
+                                a.push(&props, q)
                                 k = k + 1
                             }
                         }
@@ -3739,6 +3930,9 @@ const Checker = struct {
             [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
         )
 
+        self.finish_this_param(a, instance_t, this_tp)
+        self.current_this_param = saved_this_param
+        self.this_param_used = saved_this_used
         const ctor_sig = self.ts.new_signature(a, tf.SIGNATURE_KIND_CONSTRUCT, [_]types.TypeId{ types.TYPE_ID_NONE }[0..0], ctor_params[0..], instance_t)
         const ctor_t = self.ts.new_function_type(a, ctor_sig)
         self.define_value_at_scope(a, name, ctor_t, true, decl_depth)
@@ -4017,6 +4211,13 @@ const Checker = struct {
         const k = f.kind(n)
         switch (k) {
             kind_gen.KIND_ANY_KEYWORD => { return self.ts.any_type }
+            kind_gen.KIND_THIS_TYPE => {
+                if (self.current_this_param != types.TYPE_ID_NONE) {
+                    self.this_param_used = true
+                    return self.current_this_param
+                }
+                return self.ts.any_type
+            }
             kind_gen.KIND_UNKNOWN_KEYWORD => { return self.ts.unknown_type }
             kind_gen.KIND_NEVER_KEYWORD => { return self.ts.never_type }
             kind_gen.KIND_VOID_KEYWORD => { return self.ts.void_type }
@@ -4584,6 +4785,36 @@ const Checker = struct {
         return !self.relater.is_type_assignable_to(a, self.ts, base, constraint)
     }
 
+    // The type n was checked to, checking it when it was not.
+    fn checked_expression_type(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId) types.TypeId {
+        if (self.node_types.get(n)) |t| {
+            return t
+        }
+        return self.check_expression(a, f, n)
+    }
+
+    // Go: checkReturnExpression. A conditional expression's branches are
+    // checked each at itself; another expression's error is at the return
+    // statement (its keyword).
+    fn check_return_expression(inout self: Checker, a: Allocator, f: ast.AstStore, stmt: ast.NodeId, expr: ast.NodeId, expr_t: types.TypeId, in_conditional: bool) void {
+        const unwrapped = ast_util.skip_parentheses(f, a, expr)
+        if (unwrapped != ast.NODE_ID_NONE and f.kind(unwrapped) == kind_gen.KIND_CONDITIONAL_EXPRESSION) {
+            const ce = f.conditional_expression(unwrapped)
+            // The branches were checked with the expression.
+            var tt = self.checked_expression_type(a, f, ce.when_true)
+            var ft = self.checked_expression_type(a, f, ce.when_false)
+            if (self.current_function_async) {
+                tt = self.get_promised_type(tt)
+                ft = self.get_promised_type(ft)
+            }
+            self.check_return_expression(a, f, stmt, ce.when_true, tt, true)
+            self.check_return_expression(a, f, stmt, ce.when_false, ft, true)
+            return
+        }
+        const effective = self.get_effective_check_node(f, expr)
+        self.check_assignable_and_elaborate(a, f, expr_t, self.current_return_type, if (in_conditional) effective else stmt, effective)
+    }
+
     fn check_statement(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId) void {
         if (n == ast.NODE_ID_NONE) {
             return
@@ -4616,8 +4847,19 @@ const Checker = struct {
             kind_gen.KIND_CLASS_DECLARATION => {
                 const cd = f.class_declaration(n)
                 const saved_this = self.current_this_type
+                const saved_this_param = self.current_this_param
+                const saved_this_used = self.this_param_used
                 if (cd.name != ast.NODE_ID_NONE and f.kind(cd.name) == kind_gen.KIND_IDENTIFIER) {
                     self.current_this_type = self.lookup_type(a, f, f.identifier(cd.name).text)
+                    // `this` in a class with a this type is that type, as
+                    // are `this` type nodes in its body.
+                    if (self.current_this_type != types.TYPE_ID_NONE and self.ts.kind(self.current_this_type) == types.TYPE_KIND_OBJECT) {
+                        const ctp = self.ts.objects[self.ts.data_idx(self.current_this_type)].this_param
+                        if (ctp != types.TYPE_ID_NONE) {
+                            self.current_this_type = ctp
+                            self.current_this_param = ctp
+                        }
+                    }
                 }
                 const members = f.node_list_nodes(cd.members)
                 var i: i64 = 0
@@ -4651,6 +4893,8 @@ const Checker = struct {
                     i = i + 1
                 }
                 self.current_this_type = saved_this
+                self.current_this_param = saved_this_param
+                self.this_param_used = saved_this_used
             }
             kind_gen.KIND_RETURN_STATEMENT => {
                 const rs = f.return_statement(n)
@@ -4664,8 +4908,7 @@ const Checker = struct {
                         a.push(&self.inferred_returns, expr_t)
                     }
                     if (self.current_return_type != types.TYPE_ID_NONE) {
-                        // An async function's error is at the return statement.
-                        self.check_assignable_and_elaborate(a, f, expr_t, self.current_return_type, if (self.current_function_async) n else rs.expression, rs.expression)
+                        self.check_return_expression(a, f, n, rs.expression, expr_t, false)
                     }
                 } else if (self.current_return_type != types.TYPE_ID_NONE) {
                     const rfl = self.ts.flags(self.current_return_type)
@@ -5764,13 +6007,22 @@ const Checker = struct {
                     return right_t
                 }
                 const prop_name = f.identifier(pa.name).text
-                if (self.ts.kind(obj_t) == types.TYPE_KIND_OBJECT) {
-                    const obj = self.ts.objects[self.ts.data_idx(obj_t)]
+                // A this type's properties are its constraint's.
+                var meta_t = obj_t
+                if (self.ts.kind(obj_t) == types.TYPE_KIND_TYPE_PARAMETER) {
+                    const c = self.ts.type_params[self.ts.data_idx(obj_t)].constraint
+                    if (c != types.TYPE_ID_NONE and self.ts.kind(c) == types.TYPE_KIND_OBJECT and self.ts.objects[self.ts.data_idx(c)].this_param == obj_t) {
+                        meta_t = c
+                    }
+                }
+                if (self.ts.kind(meta_t) == types.TYPE_KIND_OBJECT) {
+                    const obj = self.ts.objects[self.ts.data_idx(meta_t)]
                     const props = self.ts.props_of(obj.props)
                     const pidx = rel.find_prop_by_name(props, prop_name)
                     if (pidx >= 0) {
                         const is_ro = props[pidx].is_readonly
-                        const prop_tid = props[pidx].type_id
+                        const raw_prop_t = props[pidx].type_id
+                        const prop_tid = self.with_receiver(a, meta_t, raw_prop_t, obj_t)
                         if (is_ro) {
                             self.error_at_node(a, f, pa.name, dg.CANNOT_ASSIGN_TO_0_BECAUSE_IT_IS_A_READ_ONLY_PROPERTY, [_]str{ prop_name }[0..])
                             return right_t
@@ -6023,12 +6275,33 @@ const Checker = struct {
     }
 
     fn get_property_type(inout self: Checker, a: Allocator, obj_t: types.TypeId, prop_name: str) types.TypeId {
+        return self.get_property_type_of(a, obj_t, prop_name, obj_t)
+    }
+
+    // t, a member type of obj_t (an object type), read through receiver: the
+    // object's this type is the receiver.
+    fn with_receiver(inout self: Checker, a: Allocator, obj_t: types.TypeId, t: types.TypeId, receiver: types.TypeId) types.TypeId {
+        if (self.ts.kind(obj_t) != types.TYPE_KIND_OBJECT) {
+            return t
+        }
+        const this_tp = self.ts.objects[self.ts.data_idx(obj_t)].this_param
+        if (this_tp == types.TYPE_ID_NONE or receiver == this_tp) {
+            return t
+        }
+        const tp1 = [_]types.TypeId{ this_tp }
+        const ta1 = [_]types.TypeId{ receiver }
+        return self.instantiate_type(a, t, tp1[0..], ta1[0..])
+    }
+
+    // A property's type read through receiver: an interface's or class's
+    // this type is the receiver (a this type stays itself).
+    fn get_property_type_of(inout self: Checker, a: Allocator, obj_t: types.TypeId, prop_name: str, receiver: types.TypeId) types.TypeId {
         if (tf.type_flags_has(self.ts.flags(obj_t), tf.TYPE_FLAGS_INSTANTIABLE)) {
             const constraint = self.get_base_constraint_of_type(a, obj_t)
             if (constraint == types.TYPE_ID_NONE or constraint == obj_t) {
                 return types.TYPE_ID_NONE
             }
-            return self.get_property_type(a, constraint, prop_name)
+            return self.get_property_type_of(a, constraint, prop_name, receiver)
         }
         const ofl = self.ts.flags(obj_t)
         if (tf.type_flags_has(ofl, tf.TYPE_FLAGS_ANY)) {
@@ -6092,12 +6365,20 @@ const Checker = struct {
             const props = self.ts.props_of(obj.props)
             const pidx = rel.find_prop_by_name(props, prop_name)
             if (pidx >= 0) {
-                return props[pidx].type_id
+                const pt = props[pidx].type_id
+                const this_tp = obj.this_param
+                if (this_tp != types.TYPE_ID_NONE and receiver != this_tp) {
+                    const tp1 = [_]types.TypeId{ this_tp }
+                    const ta1 = [_]types.TypeId{ receiver }
+                    return self.instantiate_type(a, pt, tp1[0..], ta1[0..])
+                }
+                return pt
             }
             const iis = self.ts.index_infos_of(obj.index_infos)
             const s_idx = rel.find_index_info(self.ts, iis, tf.TYPE_FLAGS_STRING)
             if (s_idx >= 0) {
-                return iis[s_idx].value_type
+                const iv = iis[s_idx].value_type
+                return self.with_receiver(a, obj_t, iv, receiver)
             }
             // A function's apparent type is Function, every object's Object.
             const has_sigs = obj.call_sigs.len > 0 or obj.construct_sigs.len > 0
@@ -6161,7 +6442,7 @@ const Checker = struct {
             }
             i = 0
             while (i < @len(snap)) {
-                const pt = self.get_property_type(a, snap[i], prop_name)
+                const pt = self.get_property_type_of(a, snap[i], prop_name, receiver)
                 if (pt != types.TYPE_ID_NONE) {
                     return pt
                 }
@@ -6263,7 +6544,8 @@ const Checker = struct {
             const iis = self.ts.index_infos_of(obj.index_infos)
             const s_idx = rel.find_index_info(self.ts, iis, tf.TYPE_FLAGS_STRING)
             if (s_idx >= 0) {
-                return iis[s_idx].value_type
+                const iv = iis[s_idx].value_type
+                return self.with_receiver(a, obj_t, iv, obj_t)
             }
         }
         return self.ts.any_type
@@ -6581,6 +6863,16 @@ const Checker = struct {
             for (self.ts.sig_ids_of(obj.call_sigs)) |sig| {
                 a.push(&cs, sig)
             }
+            // A callable interface's this type is itself ((): this).
+            if (obj.this_param != types.TYPE_ID_NONE) {
+                const tp1 = [_]types.TypeId{ obj.this_param }
+                const ta1 = [_]types.TypeId{ callee_t }
+                var ci: i64 = 0
+                while (ci < @len(cs)) {
+                    cs[ci] = self.instantiate_signature(a, cs[ci], tp1[0..], ta1[0..])
+                    ci = ci + 1
+                }
+            }
             if (@len(cs) > 0) {
                 // The receiver of a method call (getThisArgumentOfCall),
                 // void for another call.
@@ -6855,6 +7147,8 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .scope_depth = 0,
         .current_return_type = types.TYPE_ID_NONE,
         .current_this_type = types.TYPE_ID_NONE,
+        .current_this_param = types.TYPE_ID_NONE,
+        .this_param_used = false,
         .symbols = symbols,
         .flows = flows,
         .resolver = nr.new_name_resolver(co.empty_compiler_options()),

@@ -118,6 +118,7 @@ const ObjectTypeData = struct {
     construct_sigs: Span // into sig_id_pool
     index_infos: Span // into index_info_pool
     reference_target: TypeId // for a reference, the generic declared type it instantiates (Go: Target())
+    this_param: TypeId // the this type of an interface or class that uses one (Go: thisType)
 }
 
 const ArrayTypeData = struct {
@@ -844,6 +845,7 @@ const TypeStore = struct {
             .construct_sigs = ks_span,
             .index_infos = ii_span,
             .reference_target = TYPE_ID_NONE,
+            .this_param = TYPE_ID_NONE,
         })
         return self.alloc_header(a, tf.TYPE_FLAGS_OBJECT, obj_flags, TYPE_KIND_OBJECT, idx)
     }
