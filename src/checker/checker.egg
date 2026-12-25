@@ -1561,7 +1561,25 @@ const Checker = struct {
                 const tpd = self.ts.type_params[self.ts.data_idx(own_tps[k])]
                 const ni = self.ts.data_idx(fresh[k])
                 self.ts.type_params[ni].constraint = self.instantiate_type(a, tpd.constraint, tps[0..], targs[0..])
-                self.ts.type_params[ni].default_type = if (self.skip_this_defaults) tpd.default_type else self.instantiate_type(a, tpd.default_type, tps[0..], targs[0..])
+                // Kept defaults leave out only the this types' mapping: an
+                // earlier type parameter is still its fresh one (U = T).
+                if (self.skip_this_defaults) {
+                    var dtps: Buf(types.TypeId) = .empty
+                    defer a.free(dtps)
+                    var dtargs: Buf(types.TypeId) = .empty
+                    defer a.free(dtargs)
+                    var di: i64 = 0
+                    while (di < @len(tps)) {
+                        if (!contains_type_id(this_tps[0..], tps[di])) {
+                            a.push(&dtps, tps[di])
+                            a.push(&dtargs, targs[di])
+                        }
+                        di = di + 1
+                    }
+                    self.ts.type_params[ni].default_type = self.instantiate_type(a, tpd.default_type, dtps[0..], dtargs[0..])
+                } else {
+                    self.ts.type_params[ni].default_type = self.instantiate_type(a, tpd.default_type, tps[0..], targs[0..])
+                }
                 self.ts.mark_filled(a, fresh[k])
                 own_tps[k] = fresh[k]
                 k = k + 1

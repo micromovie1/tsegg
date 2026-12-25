@@ -151,3 +151,6 @@ file /thistypes5/a.ts
   semantic TS2339 /thistypes5/a.ts(38,42): Property 'nope' does not exist on type 'GC<T>'.
   semantic TS2339 /thistypes5/a.ts(93,98): Property 'nope2' does not exist on type 'GP<T>'.
   semantic TS2322 /thistypes5/a.ts(240,242): Type 'number' is not assignable to type 'string'.
+=== /thistypes6/tsconfig.json
+file /thistypes6/a.ts
+  semantic TS2322 /thistypes6/a.ts(115,117): Type 'number' is not assignable to type 'string'.
