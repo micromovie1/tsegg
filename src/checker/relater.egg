@@ -55,6 +55,13 @@ const Relater = struct {
         self.cache = .empty
     }
 
+    // Whether x and y already stand for each other.
+    fn paired(self: Relater, x: types.TypeId, y: types.TypeId) bool {
+        const mx = self.map_type_param(x)
+        const my = self.map_type_param(y)
+        return mx == my or mx == y or my == x
+    }
+
     fn map_type_param(self: Relater, id: types.TypeId) types.TypeId {
         var i: i64 = @len(self.tp_src) - 1
         while (i >= 0) {
@@ -274,7 +281,9 @@ const Relater = struct {
                 const saved_len = @len(self.tp_src)
                 const sthis = ts.objects[ts.data_idx(source)].this_param
                 const tthis = ts.objects[ts.data_idx(target)].this_param
-                if (sthis != types.TYPE_ID_NONE and tthis != types.TYPE_ID_NONE and sthis != tthis) {
+                // Not again when an outer comparison paired them, either way
+                // (A { next: B } against B { next: A }).
+                if (sthis != types.TYPE_ID_NONE and tthis != types.TYPE_ID_NONE and sthis != tthis and !self.paired(sthis, tthis)) {
                     a.push(&self.tp_src, sthis)
                     a.push(&self.tp_dst, tthis)
                 }
@@ -542,7 +551,7 @@ const Relater = struct {
             }
             // Structural check of merged intersection properties/signatures against an object target
             if (ts.kind(target) == types.TYPE_KIND_OBJECT) {
-                return self.is_intersection_related_to_object(a, ts, members, target, rel)
+                return self.is_intersection_related_to_object(a, ts, members, target, rel, source)
             }
             return false
         }
@@ -738,11 +747,11 @@ const Relater = struct {
         // Both sides' this types are the source (Go relates the target
         // instantiated with the source as its this argument).
         const saved_len = @len(self.tp_src)
-        if (so.this_param != types.TYPE_ID_NONE) {
+        if (so.this_param != types.TYPE_ID_NONE and self.map_type_param(so.this_param) == so.this_param) {
             a.push(&self.tp_src, so.this_param)
             a.push(&self.tp_dst, source)
         }
-        if (to.this_param != types.TYPE_ID_NONE and to.this_param != so.this_param) {
+        if (to.this_param != types.TYPE_ID_NONE and to.this_param != so.this_param and self.map_type_param(to.this_param) == to.this_param) {
             a.push(&self.tp_src, to.this_param)
             a.push(&self.tp_dst, source)
         }
@@ -754,7 +763,7 @@ const Relater = struct {
         return res
     }
 
-    fn is_intersection_related_to_object(inout self: Relater, a: Allocator, ts: types.TypeStore, members: []types.TypeId, target: types.TypeId, rel: RelationKind) bool {
+    fn is_intersection_related_to_object(inout self: Relater, a: Allocator, ts: types.TypeStore, members: []types.TypeId, target: types.TypeId, rel: RelationKind, source: types.TypeId) bool {
         var merged_props: Buf(types.PropertyInfo) = .empty
         defer a.free(merged_props)
         var merged_call: Buf(types.SignatureId) = .empty
@@ -811,7 +820,22 @@ const Relater = struct {
 
         const to = ts.objects[ts.data_idx(target)]
         const src_flags = if (all_anonymous) tf.OBJECT_FLAGS_ANONYMOUS else tf.OBJECT_FLAGS_INTERFACE
-        return self.check_structural_members(
+        // Each member's this type, and the target's, is the intersection.
+        const saved_len = @len(self.tp_src)
+        for (members) |m| {
+            if (ts.kind(m) == types.TYPE_KIND_OBJECT) {
+                const mthis = ts.objects[ts.data_idx(m)].this_param
+                if (mthis != types.TYPE_ID_NONE and self.map_type_param(mthis) == mthis) {
+                    a.push(&self.tp_src, mthis)
+                    a.push(&self.tp_dst, source)
+                }
+            }
+        }
+        if (to.this_param != types.TYPE_ID_NONE and self.map_type_param(to.this_param) == to.this_param) {
+            a.push(&self.tp_src, to.this_param)
+            a.push(&self.tp_dst, source)
+        }
+        const res = self.check_structural_members(
             a,
             ts,
             src_flags,
@@ -825,6 +849,11 @@ const Relater = struct {
             ts.index_infos_of(to.index_infos),
             rel,
         )
+        while (@len(self.tp_src) > saved_len) {
+            _ = a.pop(&self.tp_src)
+            _ = a.pop(&self.tp_dst)
+        }
+        return res
     }
 
     fn check_structural_members(

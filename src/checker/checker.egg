@@ -1561,6 +1561,7 @@ const Checker = struct {
                 const ni = self.ts.data_idx(fresh[k])
                 self.ts.type_params[ni].constraint = self.instantiate_type(a, tpd.constraint, tps[0..], targs[0..])
                 self.ts.type_params[ni].default_type = self.instantiate_type(a, tpd.default_type, tps[0..], targs[0..])
+                self.ts.mark_filled(a, fresh[k])
                 own_tps[k] = fresh[k]
                 k = k + 1
             }
@@ -4784,6 +4785,14 @@ const Checker = struct {
         return !self.relater.is_type_assignable_to(a, self.ts, base, constraint)
     }
 
+    // The type n was checked to, checking it when it was not.
+    fn checked_expression_type(inout self: Checker, a: Allocator, f: ast.AstStore, n: ast.NodeId) types.TypeId {
+        if (self.node_types.get(n)) |t| {
+            return t
+        }
+        return self.check_expression(a, f, n)
+    }
+
     // Go: checkReturnExpression. A conditional expression's branches are
     // checked each at itself; another expression's error is at the return
     // statement (its keyword).
@@ -4791,8 +4800,9 @@ const Checker = struct {
         const unwrapped = ast_util.skip_parentheses(f, a, expr)
         if (unwrapped != ast.NODE_ID_NONE and f.kind(unwrapped) == kind_gen.KIND_CONDITIONAL_EXPRESSION) {
             const ce = f.conditional_expression(unwrapped)
-            var tt = self.check_expression(a, f, ce.when_true)
-            var ft = self.check_expression(a, f, ce.when_false)
+            // The branches were checked with the expression.
+            var tt = self.checked_expression_type(a, f, ce.when_true)
+            var ft = self.checked_expression_type(a, f, ce.when_false)
             if (self.current_function_async) {
                 tt = self.get_promised_type(tt)
                 ft = self.get_promised_type(ft)
