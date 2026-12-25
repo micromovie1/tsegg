@@ -225,6 +225,7 @@ const Checker = struct {
     current_return_type: types.TypeId
     current_this_type: types.TypeId
     current_this_param: types.TypeId // the this type `this` type nodes resolve to, while members are made
+    skip_this_defaults: bool // this defaults stay, except while an instantiated base's members are inherited
     this_param_used: bool // whether a `this` type node was resolved to it
 
     // The binder's symbols and control flow graph, and name resolution over them.
@@ -1540,7 +1541,7 @@ const Checker = struct {
         if (@len(this_tps) > 0) {
             for (own_tps[0..]) |tp| {
                 const tpd = self.ts.type_params[self.ts.data_idx(tp)]
-                if (self.could_contain_type_parameters(tpd.constraint, this_tps[0..], 0) or self.could_contain_type_parameters(tpd.default_type, this_tps[0..], 0)) {
+                if (self.could_contain_type_parameters(tpd.constraint, this_tps[0..], 0) or (!self.skip_this_defaults and self.could_contain_type_parameters(tpd.default_type, this_tps[0..], 0))) {
                     reaches = true
                 }
             }
@@ -1560,7 +1561,25 @@ const Checker = struct {
                 const tpd = self.ts.type_params[self.ts.data_idx(own_tps[k])]
                 const ni = self.ts.data_idx(fresh[k])
                 self.ts.type_params[ni].constraint = self.instantiate_type(a, tpd.constraint, tps[0..], targs[0..])
-                self.ts.type_params[ni].default_type = self.instantiate_type(a, tpd.default_type, tps[0..], targs[0..])
+                // Kept defaults leave out only the this types' mapping: an
+                // earlier type parameter is still its fresh one (U = T).
+                if (self.skip_this_defaults) {
+                    var dtps: Buf(types.TypeId) = .empty
+                    defer a.free(dtps)
+                    var dtargs: Buf(types.TypeId) = .empty
+                    defer a.free(dtargs)
+                    var di: i64 = 0
+                    while (di < @len(tps)) {
+                        if (!contains_type_id(this_tps[0..], tps[di])) {
+                            a.push(&dtps, tps[di])
+                            a.push(&dtargs, targs[di])
+                        }
+                        di = di + 1
+                    }
+                    self.ts.type_params[ni].default_type = self.instantiate_type(a, tpd.default_type, dtps[0..], dtargs[0..])
+                } else {
+                    self.ts.type_params[ni].default_type = self.instantiate_type(a, tpd.default_type, tps[0..], targs[0..])
+                }
                 self.ts.mark_filled(a, fresh[k])
                 own_tps[k] = fresh[k]
                 k = k + 1
@@ -1683,7 +1702,11 @@ const Checker = struct {
     fn signature_could_contain_type_parameters(self: Checker, sig_id: types.SignatureId, tps: []types.TypeId, depth: i64) bool {
         const sig = self.ts.signature(sig_id)
         for (self.ts.type_ids_of(sig.type_params)) |tp| {
-            if (self.could_contain_type_parameters(self.ts.type_params[self.ts.data_idx(tp)].constraint, tps, depth)) {
+            const tpd = self.ts.type_params[self.ts.data_idx(tp)]
+            if (self.could_contain_type_parameters(tpd.constraint, tps, depth)) {
+                return true
+            }
+            if (!self.skip_this_defaults and self.could_contain_type_parameters(tpd.default_type, tps, depth)) {
                 return true
             }
         }
@@ -3286,6 +3309,10 @@ const Checker = struct {
         const bthis = bo.this_param
         const dthis = self.current_this_param
         const map_this = bthis != types.TYPE_ID_NONE and dthis != types.TYPE_ID_NONE and bthis != dthis
+        // A this default is specialized only through an instantiated base
+        // (GSub<T> extends GBase<T>), not a non-generic one, as in Go.
+        const saved_skip = self.skip_this_defaults
+        self.skip_this_defaults = bo.type_args.len == 0
         if (bthis != types.TYPE_ID_NONE) {
             self.this_param_used = true
         }
@@ -3339,6 +3366,7 @@ const Checker = struct {
             }
             a.push(&indexes, q)
         }
+        self.skip_this_defaults = saved_skip
     }
 
     // The declarations of the interface n is one of, merged as Go merges
@@ -6036,7 +6064,7 @@ const Checker = struct {
                     self.check_assignable_and_elaborate(a, f, right_t, prop_t, be.left, be.right)
                     return right_t
                 }
-                const obj_str = self.type_str_leaked(a, obj_t)
+                const obj_str = self.type_str_leaked(a, self.this_type_apparent(obj_t))
                 self.error_at_node(a, f, pa.name, dg.PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1, [_]str{ prop_name, obj_str }[0..])
                 return right_t
             }
@@ -6278,6 +6306,19 @@ const Checker = struct {
         return self.get_property_type_of(a, obj_t, prop_name, obj_t)
     }
 
+    // A this type's apparent type, its interface or class (Go reports a
+    // missing property of a this type on that); t otherwise.
+    fn this_type_apparent(self: Checker, t: types.TypeId) types.TypeId {
+        if (t == types.TYPE_ID_NONE or self.ts.kind(t) != types.TYPE_KIND_TYPE_PARAMETER) {
+            return t
+        }
+        const c = self.ts.type_params[self.ts.data_idx(t)].constraint
+        if (c != types.TYPE_ID_NONE and self.ts.kind(c) == types.TYPE_KIND_OBJECT and self.ts.objects[self.ts.data_idx(c)].this_param == t) {
+            return c
+        }
+        return t
+    }
+
     // t, a member type of obj_t (an object type), read through receiver: the
     // object's this type is the receiver.
     fn with_receiver(inout self: Checker, a: Allocator, obj_t: types.TypeId, t: types.TypeId, receiver: types.TypeId) types.TypeId {
@@ -6500,7 +6541,7 @@ const Checker = struct {
             }
             return flow.get_flow_type_of_reference(&self, a, f, n, prop_t, prop_t, ast.NODE_ID_NONE)
         }
-        const obj_str = self.type_str_leaked(a, obj_t)
+        const obj_str = self.type_str_leaked(a, self.this_type_apparent(obj_t))
         self.error_at_node(a, f, pa.name, dg.PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1, [_]str{ prop_name, obj_str }[0..])
         return self.ts.any_type
     }
@@ -7148,6 +7189,7 @@ fn check_program(a: Allocator, f: ast.AstStore, sink symbols: sym.SymbolStore, s
         .current_return_type = types.TYPE_ID_NONE,
         .current_this_type = types.TYPE_ID_NONE,
         .current_this_param = types.TYPE_ID_NONE,
+        .skip_this_defaults = true,
         .this_param_used = false,
         .symbols = symbols,
         .flows = flows,

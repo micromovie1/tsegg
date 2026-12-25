@@ -1617,7 +1617,9 @@ fn write_type_in(a: Allocator, ts: TypeStore, id: TypeId, infer: []TypeId, inout
             const obj = ts.objects[ts.data_idx(id)]
             if (@len(obj.name) != 0) {
                 a.append_str(&out, obj.name)
-                const targs = ts.type_ids_of(obj.type_args)
+                // A generic declaration itself is written with its type
+                // parameters (C<T>), as Go's self-reference is.
+                const targs = if (obj.type_args.len == 0) ts.type_ids_of(obj.type_params) else ts.type_ids_of(obj.type_args)
                 if (@len(targs) > 0) {
                     a.push(&out, '<')
                     var i: i64 = 0
