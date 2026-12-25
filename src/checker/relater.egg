@@ -270,7 +270,19 @@ const Relater = struct {
                 }
             }
             types.TYPE_KIND_OBJECT => {
+                // Their this types stand for each other.
+                const saved_len = @len(self.tp_src)
+                const sthis = ts.objects[ts.data_idx(source)].this_param
+                const tthis = ts.objects[ts.data_idx(target)].this_param
+                if (sthis != types.TYPE_ID_NONE and tthis != types.TYPE_ID_NONE and sthis != tthis) {
+                    a.push(&self.tp_src, sthis)
+                    a.push(&self.tp_dst, tthis)
+                }
                 res = self.is_object_identical_to(a, ts, source, target)
+                while (@len(self.tp_src) > saved_len) {
+                    _ = a.pop(&self.tp_src)
+                    _ = a.pop(&self.tp_dst)
+                }
             }
             // Deferred types, made again for each declaration that writes
             // them, are identical when their parts are.

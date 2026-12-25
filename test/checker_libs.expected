@@ -134,3 +134,8 @@ file /thistypes/a.ts
   semantic TS2322 /thistypes/a.ts(423,425): Type 'Map<string, number>' is not assignable to type 'string'.
   semantic TS2322 /thistypes/a.ts(602,604): Type 'string' is not assignable to type 'number'.
   semantic TS2322 /thistypes/a.ts(716,718): Type 'string' is not assignable to type 'number'.
+=== /thistypes2/tsconfig.json
+file /thistypes2/a.ts
+  semantic TS2322 /thistypes2/a.ts(522,528): Type 'C' is not assignable to type 'this'.
+  semantic TS2322 /thistypes2/a.ts(560,561): Type 'this' is not assignable to type 'string'.
+  semantic TS2540 /thistypes2/a.ts(646,647): Cannot assign to 'n' because it is a read-only property.
