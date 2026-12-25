@@ -145,3 +145,4 @@ file /thistypes3/a.ts
 file /thistypes4/a.ts
   semantic TS2322 /thistypes4/a.ts(106,109): Type 'IC2 & IN2' is not assignable to type '{ next: { self: IC2 & IN2; }; n: number; }'.
   semantic TS2322 /thistypes4/a.ts(438,441): Type 'this' is not assignable to type 'number'.
+  semantic TS2339 /thistypes4/a.ts(630,631): Property 'n' does not exist on type 'DBase'.

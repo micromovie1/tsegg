@@ -6036,7 +6036,7 @@ const Checker = struct {
                     self.check_assignable_and_elaborate(a, f, right_t, prop_t, be.left, be.right)
                     return right_t
                 }
-                const obj_str = self.type_str_leaked(a, obj_t)
+                const obj_str = self.type_str_leaked(a, self.this_type_apparent(obj_t))
                 self.error_at_node(a, f, pa.name, dg.PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1, [_]str{ prop_name, obj_str }[0..])
                 return right_t
             }
@@ -6278,6 +6278,19 @@ const Checker = struct {
         return self.get_property_type_of(a, obj_t, prop_name, obj_t)
     }
 
+    // A this type's apparent type, its interface or class (Go reports a
+    // missing property of a this type on that); t otherwise.
+    fn this_type_apparent(self: Checker, t: types.TypeId) types.TypeId {
+        if (t == types.TYPE_ID_NONE or self.ts.kind(t) != types.TYPE_KIND_TYPE_PARAMETER) {
+            return t
+        }
+        const c = self.ts.type_params[self.ts.data_idx(t)].constraint
+        if (c != types.TYPE_ID_NONE and self.ts.kind(c) == types.TYPE_KIND_OBJECT and self.ts.objects[self.ts.data_idx(c)].this_param == t) {
+            return c
+        }
+        return t
+    }
+
     // t, a member type of obj_t (an object type), read through receiver: the
     // object's this type is the receiver.
     fn with_receiver(inout self: Checker, a: Allocator, obj_t: types.TypeId, t: types.TypeId, receiver: types.TypeId) types.TypeId {
@@ -6500,7 +6513,7 @@ const Checker = struct {
             }
             return flow.get_flow_type_of_reference(&self, a, f, n, prop_t, prop_t, ast.NODE_ID_NONE)
         }
-        const obj_str = self.type_str_leaked(a, obj_t)
+        const obj_str = self.type_str_leaked(a, self.this_type_apparent(obj_t))
         self.error_at_node(a, f, pa.name, dg.PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1, [_]str{ prop_name, obj_str }[0..])
         return self.ts.any_type
     }
