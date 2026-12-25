@@ -126,3 +126,11 @@ file /interfaces3/a.ts
   semantic TS2310 /interfaces3/a.ts(21,23): Type 'CA' recursively references itself as a base type.
   semantic TS2310 /interfaces3/a.ts(48,50): Type 'CB' recursively references itself as a base type.
   semantic TS2310 /interfaces3/a.ts(99,101): Type 'C2' recursively references itself as a base type.
+=== /thistypes/tsconfig.json
+file /thistypes/a.ts
+  semantic TS2322 /thistypes/a.ts(135,137): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /thistypes/a.ts(167,169): Type 'number' is not assignable to type 'string'.
+  semantic TS2322 /thistypes/a.ts(295,297): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /thistypes/a.ts(423,425): Type 'Map<string, number>' is not assignable to type 'string'.
+  semantic TS2322 /thistypes/a.ts(602,604): Type 'string' is not assignable to type 'number'.
+  semantic TS2322 /thistypes/a.ts(716,718): Type 'string' is not assignable to type 'number'.

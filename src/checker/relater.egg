@@ -723,7 +723,23 @@ const Relater = struct {
         const si = ts.index_infos_of(so.index_infos)
         const ti = ts.index_infos_of(to.index_infos)
 
-        return self.check_structural_members(a, ts, ts.object_flags(source), sp, sc, sk, si, tp, tc, tk, ti, rel)
+        // Both sides' this types are the source (Go relates the target
+        // instantiated with the source as its this argument).
+        const saved_len = @len(self.tp_src)
+        if (so.this_param != types.TYPE_ID_NONE) {
+            a.push(&self.tp_src, so.this_param)
+            a.push(&self.tp_dst, source)
+        }
+        if (to.this_param != types.TYPE_ID_NONE and to.this_param != so.this_param) {
+            a.push(&self.tp_src, to.this_param)
+            a.push(&self.tp_dst, source)
+        }
+        const res = self.check_structural_members(a, ts, ts.object_flags(source), sp, sc, sk, si, tp, tc, tk, ti, rel)
+        while (@len(self.tp_src) > saved_len) {
+            _ = a.pop(&self.tp_src)
+            _ = a.pop(&self.tp_dst)
+        }
+        return res
     }
 
     fn is_intersection_related_to_object(inout self: Relater, a: Allocator, ts: types.TypeStore, members: []types.TypeId, target: types.TypeId, rel: RelationKind) bool {
