@@ -154,3 +154,24 @@ file /thistypes5/a.ts
 === /thistypes6/tsconfig.json
 file /thistypes6/a.ts
   semantic TS2322 /thistypes6/a.ts(115,117): Type 'number' is not assignable to type 'string'.
+=== /missingprops/tsconfig.json
+file /missingprops/a.ts
+  semantic TS2741 /missingprops/a.ts(91,93): Property 'y' is missing in type 'Q' but required in type 'P'.
+  semantic TS2741 /missingprops/a.ts(130,131): Property 'y' is missing in type 'Q' but required in type 'P'.
+  semantic TS2741 /missingprops/a.ts(154,160): Property 'y' is missing in type 'Q' but required in type 'P'.
+  semantic TS2741 /missingprops/a.ts(172,174): Property 'y' is missing in type '{ x: number; }' but required in type 'P'.
+  semantic TS2741 /missingprops/a.ts(217,222): Property 'y' is missing in type '{ x: number; }' but required in type 'P'.
+  semantic TS2322 /missingprops/a.ts(274,276): Type '{ inner: Q; }' is not assignable to type '{ inner: P; }'.
+  semantic TS2739 /missingprops/a.ts(387,389): Type '{ a: number; }' is missing the following properties from type 'Big': b, c, d, e, f
+  semantic TS2739 /missingprops/a.ts(413,415): Type '{ a: number; b: number; c: number; }' is missing the following properties from type 'Big': d, e, f
+  semantic TS2741 /missingprops/a.ts(492,494): Property 'x' is missing in type '{}' but required in type 'Opt'.
+  semantic TS2322 /missingprops/a.ts(512,514): Type 'Q' is not assignable to type 'string | P'.
+  semantic TS2741 /missingprops/a.ts(557,559): Property 'k' is missing in type '{}' but required in type 'K'.
+  semantic TS2741 /missingprops/a.ts(587,588): Property 'y' is missing in type 'Q' but required in type 'P'.
+  semantic TS2322 /missingprops/a.ts(597,600): Type 'number' is not assignable to type 'P'.
+  semantic TS2739 /missingprops/a.ts(615,618): Type 'number[]' is missing the following properties from type 'P': x, y
+  semantic TS2740 /missingprops/a.ts(700,702): Type '{}' is missing the following properties from type 'Seven': a, b, c, d, and 3 more.
+  semantic TS2322 /missingprops/a.ts(722,725): Type 'number[]' is not assignable to type '[number, number]'.
+  semantic TS2322 /missingprops/a.ts(817,820): Type '() => void' is not assignable to type 'WithFn'.
+  semantic TS2741 /missingprops/a.ts(884,887): Property 'y' is missing in type 'Q & { z: string; }' but required in type 'P'.
+  semantic TS2741 /missingprops/a.ts(903,906): Property 'b' is missing in type '{ a: 1; }' but required in type '{ a: 1; b: 2; }'.

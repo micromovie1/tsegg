@@ -5173,6 +5173,11 @@ const Checker = struct {
     }
 
     fn report_not_assignable(inout self: Checker, a: Allocator, f: ast.AstStore, source: types.TypeId, target: types.TypeId, error_node: ast.NodeId, is_argument: bool) void {
+        // Required properties the source lacks are the error itself
+        // (reportUnmatchedProperty, replacing the head message).
+        if (self.report_missing_properties(a, f, source, target, error_node)) {
+            return
+        }
         const disp_src = self.widen_for_error(source, target)
         const s_str = self.type_str_leaked(a, disp_src)
         const t_str = self.type_str_leaked(a, target)
@@ -5181,6 +5186,77 @@ const Checker = struct {
         } else {
             self.error_at_node(a, f, error_node, dg.TYPE_0_IS_NOT_ASSIGNABLE_TO_TYPE_1, [_]str{ s_str, t_str }[0..])
         }
+    }
+
+    // Go: propertiesRelatedTo's unmatched-property check and
+    // reportUnmatchedProperty. An object, array or intersection source that
+    // lacks required properties of an object target: TS2741 for one, TS2739
+    // listing them, TS2740 for more than five.
+    fn report_missing_properties(inout self: Checker, a: Allocator, f: ast.AstStore, source: types.TypeId, target: types.TypeId, error_node: ast.NodeId) bool {
+        if (source == types.TYPE_ID_NONE or target == types.TYPE_ID_NONE or self.ts.kind(target) != types.TYPE_KIND_OBJECT) {
+            return false
+        }
+        const src_kind = self.ts.kind(source)
+        if (src_kind != types.TYPE_KIND_OBJECT and src_kind != types.TYPE_KIND_INTERSECTION and src_kind != types.TYPE_KIND_ARRAY and src_kind != types.TYPE_KIND_TUPLE) {
+            return false
+        }
+        const to = self.ts.objects[self.ts.data_idx(target)]
+        // shouldReportUnmatchedPropertyError: a source of signatures alone
+        // only against a target with signatures of its kind.
+        if (src_kind == types.TYPE_KIND_OBJECT) {
+            const so = self.ts.objects[self.ts.data_idx(source)]
+            if ((so.call_sigs.len > 0 or so.construct_sigs.len > 0) and so.props.len == 0) {
+                const calls = to.call_sigs.len > 0 and so.call_sigs.len > 0
+                const ctors = to.construct_sigs.len > 0 and so.construct_sigs.len > 0
+                if (!calls and !ctors) {
+                    return false
+                }
+            }
+        }
+        var names: Buf(str) = .empty
+        defer a.free(names)
+        var tprops: Buf(types.PropertyInfo) = .empty
+        defer a.free(tprops)
+        for (self.ts.props_of(to.props)) |p| {
+            a.push(&tprops, p)
+        }
+        for (tprops[0..]) |p| {
+            if (!p.is_optional and self.get_property_type(a, source, p.name) == types.TYPE_ID_NONE) {
+                a.push(&names, p.name)
+            }
+        }
+        if (@len(names) == 0) {
+            return false
+        }
+        const s_str = self.type_str_leaked(a, source)
+        const t_str = self.type_str_leaked(a, target)
+        if (@len(names) == 1) {
+            self.error_at_node(a, f, error_node, dg.PROPERTY_0_IS_MISSING_IN_TYPE_1_BUT_REQUIRED_IN_TYPE_2, [_]str{ names[0], s_str, t_str }[0..])
+            return true
+        }
+        // tryElaborateArrayLikeErrors: a tuple against an array-like target
+        // is not elaborated on its properties.
+        if (src_kind == types.TYPE_KIND_TUPLE and self.is_array_like_type(a, target)) {
+            return false
+        }
+        var list: Buf(u8) = .empty
+        defer a.free(list)
+        const shown = if (@len(names) > 5) 4 else @len(names)
+        var k: i64 = 0
+        while (k < shown) {
+            if (k > 0) {
+                a.append_str(&list, ", ")
+            }
+            a.append_str(&list, names[k])
+            k = k + 1
+        }
+        const joined = a.leak(list)
+        if (@len(names) > 5) {
+            self.error_at_node(a, f, error_node, dg.TYPE_0_IS_MISSING_THE_FOLLOWING_PROPERTIES_FROM_TYPE_1_COLON_2_AND_3_MORE, [_]str{ s_str, t_str, joined, int_str_leaked(a, @len(names) - 4) }[0..])
+        } else {
+            self.error_at_node(a, f, error_node, dg.TYPE_0_IS_MISSING_THE_FOLLOWING_PROPERTIES_FROM_TYPE_1_COLON_2, [_]str{ s_str, t_str, joined }[0..])
+        }
+        return true
     }
 
     fn elaborate_error(inout self: Checker, a: Allocator, f: ast.AstStore, node: ast.NodeId, source: types.TypeId, target: types.TypeId, is_argument: bool) bool {
