@@ -44,6 +44,7 @@ const PropertyInfo = struct {
     type_id: TypeId
     is_optional: bool
     is_readonly: bool
+    is_method: bool // declared as a method (printed name(params): ret)
 }
 
 const IndexInfo = struct {
@@ -859,7 +860,7 @@ const TypeStore = struct {
                 "",
                 [_]TypeId{ TYPE_ID_NONE }[0..0],
                 [_]TypeId{ TYPE_ID_NONE }[0..0],
-                [_]PropertyInfo{ PropertyInfo{ .name = "", .type_id = TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+                [_]PropertyInfo{ PropertyInfo{ .name = "", .type_id = TYPE_ID_NONE, .is_optional = false, .is_readonly = false, .is_method = false } }[0..0],
                 [_]SignatureId{ SIGNATURE_ID_NONE }[0..0],
                 sigs[0..],
                 [_]IndexInfo{ IndexInfo{ .param_name = "", .key_type = TYPE_ID_NONE, .value_type = TYPE_ID_NONE, .is_readonly = false } }[0..0],
@@ -871,7 +872,7 @@ const TypeStore = struct {
             "",
             [_]TypeId{ TYPE_ID_NONE }[0..0],
             [_]TypeId{ TYPE_ID_NONE }[0..0],
-            [_]PropertyInfo{ PropertyInfo{ .name = "", .type_id = TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+            [_]PropertyInfo{ PropertyInfo{ .name = "", .type_id = TYPE_ID_NONE, .is_optional = false, .is_readonly = false, .is_method = false } }[0..0],
             sigs[0..],
             [_]SignatureId{ SIGNATURE_ID_NONE }[0..0],
             [_]IndexInfo{ IndexInfo{ .param_name = "", .key_type = TYPE_ID_NONE, .value_type = TYPE_ID_NONE, .is_readonly = false } }[0..0],
@@ -1328,7 +1329,7 @@ fn new_type_store(a: Allocator) TypeStore {
         "",
         [_]TypeId{ TYPE_ID_NONE }[0..0],
         [_]TypeId{ TYPE_ID_NONE }[0..0],
-        [_]PropertyInfo{ PropertyInfo{ .name = "", .type_id = TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+        [_]PropertyInfo{ PropertyInfo{ .name = "", .type_id = TYPE_ID_NONE, .is_optional = false, .is_readonly = false, .is_method = false } }[0..0],
         [_]SignatureId{ SIGNATURE_ID_NONE }[0..0],
         [_]SignatureId{ SIGNATURE_ID_NONE }[0..0],
         [_]IndexInfo{ IndexInfo{ .param_name = "", .key_type = TYPE_ID_NONE, .value_type = TYPE_ID_NONE, .is_readonly = false } }[0..0],
@@ -1693,10 +1694,12 @@ fn write_type_in(a: Allocator, ts: TypeStore, id: TypeId, infer: []TypeId, inout
                 if (!first) { a.push(&out, ' ') }
                 first = false
                 const p = props[i]
-                // A method is written as one: each of its signatures,
-                // name(params): ret.
-                if (!p.is_readonly and is_method_type(ts, p.type_id)) {
-                    const msigs = ts.sig_ids_of(ts.objects[ts.data_idx(p.type_id)].call_sigs)
+                // A member declared as a method is written as one: each of
+                // its signatures, name(params): ret (an optional one's type
+                // without its undefined).
+                const mt = if (p.is_method) method_object_of(ts, p.type_id) else TYPE_ID_NONE
+                if (mt != TYPE_ID_NONE) {
+                    const msigs = ts.sig_ids_of(ts.objects[ts.data_idx(mt)].call_sigs)
                     var mi: i64 = 0
                     while (mi < @len(msigs)) {
                         if (mi > 0) { a.push(&out, ' ') }
@@ -1856,20 +1859,30 @@ fn replaced_type(from: []TypeId, to: []TypeId, id: TypeId) TypeId {
     return id
 }
 
-// Whether t is the type of a method: an anonymous object of call
-// signatures alone, each declared as a method.
-fn is_method_type(ts: TypeStore, t: TypeId) bool {
-    if (t == TYPE_ID_NONE or ts.kind(t) != TYPE_KIND_OBJECT or ts.alias(t) != 0) {
-        return false
+// The function type of a method member's type t (t, or its member other
+// than undefined), or TYPE_ID_NONE.
+fn method_object_of(ts: TypeStore, t: TypeId) TypeId {
+    if (t == TYPE_ID_NONE) {
+        return TYPE_ID_NONE
+    }
+    if (ts.kind(t) == TYPE_KIND_UNION) {
+        var found = TYPE_ID_NONE
+        for (ts.union_or_intersection_types(t)) |m| {
+            if (!tf.type_flags_has(ts.flags(m), tf.TYPE_FLAGS_UNDEFINED)) {
+                if (found != TYPE_ID_NONE) {
+                    return TYPE_ID_NONE
+                }
+                found = m
+            }
+        }
+        return method_object_of(ts, found)
+    }
+    if (ts.kind(t) != TYPE_KIND_OBJECT or ts.alias(t) != 0) {
+        return TYPE_ID_NONE
     }
     const obj = ts.objects[ts.data_idx(t)]
     if (@len(obj.name) != 0 or obj.props.len != 0 or obj.construct_sigs.len != 0 or obj.index_infos.len != 0 or obj.call_sigs.len == 0) {
-        return false
+        return TYPE_ID_NONE
     }
-    for (ts.sig_ids_of(obj.call_sigs)) |sg| {
-        if (!ts.signature(sg).is_method) {
-            return false
-        }
-    }
-    return true
+    return t
 }

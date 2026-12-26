@@ -1321,7 +1321,7 @@ const Checker = struct {
             name,
             [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
             type_args,
-            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false, .is_method = false } }[0..0],
             [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
             [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
             [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
@@ -1461,6 +1461,7 @@ const Checker = struct {
                 .type_id = self.instantiate_type(a, p.type_id, tps, targs),
                 .is_optional = p.is_optional,
                 .is_readonly = p.is_readonly,
+                .is_method = p.is_method,
             })
         }
         var snap_ii: Buf(types.IndexInfo) = .empty
@@ -2398,6 +2399,7 @@ const Checker = struct {
                     .type_id = prop_type,
                     .is_optional = is_optional,
                     .is_readonly = is_readonly,
+                    .is_method = false,
                 })
             } else if (tf.type_flags_has(self.ts.flags(key), tf.TYPE_FLAGS_STRING | tf.TYPE_FLAGS_NUMBER | tf.TYPE_FLAGS_ES_SYMBOL)) {
                 const value_type = self.instantiate_type(a, d.template_type, tp_list[0..], [_]types.TypeId{ key }[0..])
@@ -2790,7 +2792,7 @@ const Checker = struct {
         while (i < fe.start + fe.len) {
             const e = self.export_entries[i]
             if (e.value_type != types.TYPE_ID_NONE) {
-                a.push(&props, types.PropertyInfo{ .name = e.name, .type_id = e.value_type, .is_optional = false, .is_readonly = true })
+                a.push(&props, types.PropertyInfo{ .name = e.name, .type_id = e.value_type, .is_optional = false, .is_readonly = true, .is_method = false })
             }
             i = i + 1
         }
@@ -3423,7 +3425,7 @@ const Checker = struct {
             "",
             [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
             [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
-            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false, .is_method = false } }[0..0],
             sigs[0..],
             [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
             [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
@@ -3548,7 +3550,7 @@ const Checker = struct {
             "",
             [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
             [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
-            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+            [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false, .is_method = false } }[0..0],
             sigs[0..],
             [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
             [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
@@ -3905,6 +3907,7 @@ const Checker = struct {
                             .type_id = pt,
                             .is_optional = is_opt,
                             .is_readonly = is_ro,
+                            .is_method = false,
                         })
                     }
                 }
@@ -3917,6 +3920,7 @@ const Checker = struct {
                             .type_id = fn_t,
                             .is_optional = false,
                             .is_readonly = false,
+                            .is_method = true,
                         })
                     }
                 }
@@ -3936,6 +3940,7 @@ const Checker = struct {
                                 .type_id = pinfo.type_id,
                                 .is_optional = pinfo.is_optional,
                                 .is_readonly = is_ro,
+                                .is_method = false,
                             })
                         }
                         j = j + 1
@@ -3997,6 +4002,7 @@ const Checker = struct {
                     .type_id = mt,
                     .is_optional = false,
                     .is_readonly = true,
+                    .is_method = false,
                 })
             }
             i = i + 1
@@ -4033,7 +4039,9 @@ const Checker = struct {
             switch (f.kind(m)) {
                 kind_gen.KIND_PROPERTY_SIGNATURE => {
                     const ps = f.property_signature_declaration(m)
-                    if (ps.name != ast.NODE_ID_NONE and f.kind(ps.name) == kind_gen.KIND_IDENTIFIER) {
+                    // An identifier, string or numeric literal name ({ 0: number }).
+                    const ps_name = literal_property_name(f, ps.name)
+                    if (@len(ps_name) != 0) {
                         const is_opt = ps.postfix_token != ast.NODE_ID_NONE and f.kind(ps.postfix_token) == kind_gen.KIND_QUESTION_TOKEN
                         const is_ro = te.has_any_modifier(f, ps.modifiers, mf.MODIFIER_FLAGS_READONLY)
                         var pt = if (ps.type_ != ast.NODE_ID_NONE) self.get_type_from_type_node(a, f, ps.type_) else self.ts.any_type
@@ -4041,10 +4049,11 @@ const Checker = struct {
                             pt = self.add_undefined_if_strict(a, pt)
                         }
                         a.push(&props, types.PropertyInfo{
-                            .name = f.identifier(ps.name).text,
+                            .name = ps_name,
                             .type_id = pt,
                             .is_optional = is_opt,
                             .is_readonly = is_ro,
+                            .is_method = false,
                         })
                     }
                 }
@@ -4074,7 +4083,7 @@ const Checker = struct {
                                     "",
                                     [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
                                     [_]types.TypeId{ types.TYPE_ID_NONE }[0..0],
-                                    [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false } }[0..0],
+                                    [_]types.PropertyInfo{ types.PropertyInfo{ .name = "", .type_id = types.TYPE_ID_NONE, .is_optional = false, .is_readonly = false, .is_method = false } }[0..0],
                                     sigs[0..],
                                     [_]types.SignatureId{ types.SIGNATURE_ID_NONE }[0..0],
                                     [_]types.IndexInfo{ types.IndexInfo{ .param_name = "", .key_type = types.TYPE_ID_NONE, .value_type = types.TYPE_ID_NONE, .is_readonly = false } }[0..0],
@@ -4092,6 +4101,7 @@ const Checker = struct {
                                 .type_id = fn_t,
                                 .is_optional = is_opt,
                                 .is_readonly = false,
+                                .is_method = true,
                             })
                         }
                     }
@@ -5232,7 +5242,15 @@ const Checker = struct {
         }
         const saved_named = self.named_members_only
         self.named_members_only = true
+        var tuple_len: i64 = -1
+        if (src_kind == types.TYPE_KIND_TUPLE) {
+            tuple_len = @as(i64, self.ts.tuples[self.ts.data_idx(source)].element_types.len)
+        }
         for (tprops[0..]) |p| {
+            // A tuple's elements are its members "0", "1", ...
+            if (tuple_len >= 0 and is_index_below(p.name, tuple_len)) {
+                continue
+            }
             if (!p.is_optional and self.get_property_type(a, lookup, p.name) == types.TYPE_ID_NONE) {
                 a.push(&names, p.name)
             }
@@ -5247,9 +5265,9 @@ const Checker = struct {
             self.error_at_node(a, f, error_node, dg.PROPERTY_0_IS_MISSING_IN_TYPE_1_BUT_REQUIRED_IN_TYPE_2, [_]str{ names[0], s_str, t_str }[0..])
             return true
         }
-        // tryElaborateArrayLikeErrors: a tuple against an array-like target
-        // is not elaborated on its properties.
-        if (src_kind == types.TYPE_KIND_TUPLE and self.is_array_like_type(a, target)) {
+        // tryElaborateArrayLikeErrors: a tuple's missing properties are
+        // listed only against an array or tuple target.
+        if (src_kind == types.TYPE_KIND_TUPLE) {
             return false
         }
         var list: Buf(u8) = .empty
@@ -5846,6 +5864,7 @@ const Checker = struct {
                     .type_id = if (keep_literal) raw_val else self.widen_literal_type(raw_val),
                     .is_optional = false,
                     .is_readonly = false,
+                    .is_method = false,
                 })
             } else if (f.kind(p) == kind_gen.KIND_SHORTHAND_PROPERTY_ASSIGNMENT) {
                 const spa = f.shorthand_property_assignment(p)
@@ -5855,6 +5874,7 @@ const Checker = struct {
                     .type_id = self.widen_literal_type(raw_val),
                     .is_optional = false,
                     .is_readonly = false,
+                    .is_method = false,
                 })
             }
         }
@@ -6009,6 +6029,7 @@ const Checker = struct {
                                 .type_id = val_t,
                                 .is_optional = false,
                                 .is_readonly = false,
+                                .is_method = false,
                             })
                         }
                     } else if (f.kind(p) == kind_gen.KIND_SHORTHAND_PROPERTY_ASSIGNMENT) {
@@ -6020,6 +6041,7 @@ const Checker = struct {
                             .type_id = val_t,
                             .is_optional = false,
                             .is_readonly = false,
+                            .is_method = false,
                         })
                     }
                     i = i + 1
@@ -7109,6 +7131,24 @@ fn get_this_argument_of_call(f: ast.AstStore, callee: ast.NodeId) ast.NodeId {
         return f.element_access_expression(e).expression
     }
     return ast.NODE_ID_NONE
+}
+
+// Whether name is a decimal index below n ("0" of a one-element tuple).
+fn is_index_below(name: str, n: i64) bool {
+    if (@len(name) == 0 or (@len(name) > 1 and name[0] == '0')) {
+        return false
+    }
+    var v: i64 = 0
+    for (name) |c| {
+        if (c < '0' or c > '9') {
+            return false
+        }
+        v = v * 10 + @as(i64, c - '0')
+        if (v >= n) {
+            return false
+        }
+    }
+    return v < n
 }
 
 // Whether a parameter is written with a literal type (SignatureFlagsHasLiteralTypes).

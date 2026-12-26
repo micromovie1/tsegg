@@ -181,3 +181,9 @@ file /missingprops2/a.ts
   semantic TS2741 /missingprops2/a.ts(95,98): Property 'x' is missing in type '{ [key: string]: number; }' but required in type '{ x: number; }'.
   semantic TS2741 /missingprops2/a.ts(190,193): Property 'x' is missing in type '{ [key: string]: number; } & { z: string; }' but required in type '{ x: number; z: string; }'.
   semantic TS2741 /missingprops2/a.ts(264,267): Property 'foo' is missing in type 'string[]' but required in type '{ length: number; push(...x: string[]): number; foo: number; }'.
+=== /missingprops3/tsconfig.json
+file /missingprops3/a.ts
+  semantic TS2741 /missingprops3/a.ts(35,37): Property 'tag' is missing in type '[number]' but required in type '{ 0: number; tag: string; }'.
+  semantic TS2322 /missingprops3/a.ts(79,81): Type '[number]' is not assignable to type '{ a: number; b: number; }'.
+  semantic TS2741 /missingprops3/a.ts(209,211): Property 'h' is missing in type '{ f: (x: number) => string; g: number; }' but required in type '{ f: (x: number) => string; g: number; h: string; }'.
+  semantic TS2741 /missingprops3/a.ts(297,299): Property 'k' is missing in type '{ n: number; }' but required in type '{ n: number; m?(): void; k: string; }'.
