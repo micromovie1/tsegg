@@ -175,3 +175,9 @@ file /missingprops/a.ts
   semantic TS2322 /missingprops/a.ts(817,820): Type '() => void' is not assignable to type 'WithFn'.
   semantic TS2741 /missingprops/a.ts(884,887): Property 'y' is missing in type 'Q & { z: string; }' but required in type 'P'.
   semantic TS2741 /missingprops/a.ts(903,906): Property 'b' is missing in type '{ a: 1; }' but required in type '{ a: 1; b: 2; }'.
+=== /missingprops2/tsconfig.json
+file /missingprops2/a.ts
+  semantic TS2739 /missingprops2/a.ts(52,55): Type '{ [key: string]: number; }' is missing the following properties from type '{ x: number; y: number; }': x, y
+  semantic TS2741 /missingprops2/a.ts(95,98): Property 'x' is missing in type '{ [key: string]: number; }' but required in type '{ x: number; }'.
+  semantic TS2741 /missingprops2/a.ts(190,193): Property 'x' is missing in type '{ [key: string]: number; } & { z: string; }' but required in type '{ x: number; z: string; }'.
+  semantic TS2741 /missingprops2/a.ts(264,267): Property 'foo' is missing in type 'string[]' but required in type '{ length: number; push(...x: string[]): number; foo: number; }'.
